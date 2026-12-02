@@ -226,6 +226,10 @@ lxc version
 lxc list
 ```
 
+- 新建和恢复容器时，LabPanel 会使用请求中的存储池，未指定时使用 `LXC_STORAGE_POOL`，都未指定则交由 LXD 选择。不会为了配额切换存储池。没有独立根盘限额的容器在受支持的存储池上默认尝试设置 200 GB；`dir` 池需要在 ext4/XFS 上启用项目配额，否则面板会提示未应用。
+- NVIDIA 容器默认使用宿主机的全部 NVIDIA GPU。旧版 LXD 使用全卡设备与 `nvidia.runtime`；支持 CDI 且已移除旧选项的版本使用 `nvidia.com/gpu=all`。如果 LXD 本身拒绝旧备份中的已移除配置，需先在兼容的 LXD 上清理旧 NVIDIA 设置并重新导出。面板不会改写原始备份。
+- 面板会等待镜像中的 cloud-init（如有）完成，并校验 OpenSSH 的实际配置。镜像需包含 OpenSSH 服务端。若初始化完成但设备、SSH 等后续步骤失败，面板会保留容器并标明失败阶段。
+
 ## 本地开发
 
 ```bash

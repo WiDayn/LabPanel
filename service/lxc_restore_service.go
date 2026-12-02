@@ -2,6 +2,7 @@ package service
 
 import (
 	"LabPanel/models"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -31,16 +32,17 @@ func (m *LxcRestoreManager) StartRestore(req models.CreateLxcRequest) (*models.L
 	if name == "" {
 		return nil, fmt.Errorf("容器名称不能为空")
 	}
-	password := strings.TrimSpace(req.Password)
-	if password == "" {
+	if strings.TrimSpace(req.Password) == "" {
 		return nil, fmt.Errorf("Root 密码不能为空")
+	}
+	if strings.ContainsAny(req.Password, "\r\n\x00") {
+		return nil, fmt.Errorf("Root 密码不能包含换行符或空字符")
 	}
 	backupFile := strings.TrimSpace(req.BackupFile)
 	if backupFile == "" {
 		return nil, fmt.Errorf("请选择备份文件")
 	}
 	req.Name = name
-	req.Password = password
 	req.BackupFile = backupFile
 
 	m.mu.Lock()
@@ -63,11 +65,11 @@ func (m *LxcRestoreManager) StartRestore(req models.CreateLxcRequest) (*models.L
 		UpdatedAt:  now,
 	}
 	m.restores[name] = status
+	statusCopy := *status
 	m.mu.Unlock()
 
 	go m.runRestore(req, status.TaskID)
 
-	statusCopy := *status
 	return &statusCopy, nil
 }
 
@@ -82,12 +84,18 @@ func (m *LxcRestoreManager) runRestore(req models.CreateLxcRequest, taskID strin
 		status.Message = "正在后台导入备份包，20GB 备份可能需要几分钟，请勿重复创建同名容器"
 	})
 
-	if err := lxcService.CreateContainer(req); err != nil {
+	warnings, err := lxcService.CreateContainer(req)
+	if err != nil {
 		m.updateStatus(name, taskID, func(status *models.LxcRestoreStatus) {
 			status.Status = models.LxcBackupStatusFailed
 			status.Stage = "failed"
 			status.Progress = 100
 			status.Message = err.Error()
+			var partial *LxcProvisionError
+			if errors.As(err, &partial) {
+				status.ContainerCreated = true
+				status.FailureStage = partial.Stage
+			}
 			now := time.Now()
 			status.FinishedAt = &now
 		})
@@ -99,6 +107,11 @@ func (m *LxcRestoreManager) runRestore(req models.CreateLxcRequest, taskID strin
 		status.Stage = "completed"
 		status.Progress = 100
 		status.Message = "容器已从备份恢复完成"
+		status.ContainerCreated = true
+		status.Warnings = warnings
+		if len(warnings) > 0 {
+			status.Message += "；" + strings.Join(warnings, "；")
+		}
 		now := time.Now()
 		status.FinishedAt = &now
 	})

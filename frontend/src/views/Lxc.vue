@@ -151,6 +151,9 @@
           <div class="border-t border-gray-200 p-4">
             <div v-if="error" class="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{{ error }}</div>
             <div v-if="success" class="mb-4 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">{{ success }}</div>
+            <div v-if="createWarnings.length" role="status" class="mb-4 space-y-1 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <p v-for="warning in createWarnings" :key="warning">{{ warning }}</p>
+            </div>
             <div
               v-if="activeRestores.length > 0"
               class="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4"
@@ -408,11 +411,12 @@
               {{ newContainer.sourceType === 'backup' ? '正在提交恢复任务...' : '正在创建容器，请稍候...' }}
             </p>
             <p class="text-sm text-gray-500">
-              {{ newContainer.sourceType === 'backup' ? '提交后会在后台导入，可在容器列表上方查看状态' : '这可能需要10-20秒，请耐心等待' }}
+              {{ newContainer.sourceType === 'backup' ? '提交后会在后台导入，可在容器列表上方查看状态' : '首次下载镜像和初始化系统可能需要几分钟' }}
             </p>
           </div>
         </div>
         <div v-else class="space-y-4">
+          <p v-if="createError" role="alert" class="break-words rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{{ createError }}</p>
           <div>
             <label class="block text-sm font-medium mb-2">容器名称</label>
             <Input v-model="newContainer.name" placeholder="请输入容器名称" />
@@ -501,7 +505,7 @@
           <div v-if="newContainer.sourceType === 'custom_image'">
             <label class="block text-sm font-medium mb-2">自定义镜像</label>
             <Input v-model="newContainer.image" placeholder="例如 ubuntu:24.04 / images:debian/12" />
-            <p class="mt-1 text-xs text-gray-500">这里填写要传给 `lxc launch` 的镜像名称。</p>
+            <p class="mt-1 text-xs text-gray-500">填写 LXD 镜像名称。</p>
           </div>
           <div v-if="newContainer.sourceType === 'backup'">
             <div
@@ -726,6 +730,8 @@ const environmentCheck = ref(null)
 const checkingEnvironment = ref(false)
 const loading = ref(false)
 const creating = ref(false)
+const createError = ref('')
+const createWarnings = ref([])
 const loadingAppConfig = ref(false)
 const savingAppConfig = ref(false)
 const loadingHostInfo = ref(false)
@@ -1063,6 +1069,7 @@ const loadContainers = async () => {
   loading.value = true
   error.value = ''
   success.value = ''
+  createWarnings.value = []
 
   try {
     const response = await api.get('/lxc/list')
@@ -1209,23 +1216,22 @@ const saveAppConfig = async () => {
 
 const createContainer = async () => {
   if (!newContainer.value.name || !newContainer.value.password) {
-    error.value = '请填写容器名称和密码'
+    createError.value = '请填写名称和 Root 密码'
     return
   }
 
   if (newContainer.value.sourceType === 'custom_image' && !newContainer.value.image) {
-    error.value = '请填写自定义镜像'
+    createError.value = '请填写自定义镜像'
     return
   }
 
   if (newContainer.value.sourceType === 'backup' && !newContainer.value.backupFile) {
-    error.value = '请选择备份文件'
+    createError.value = '请选择备份文件'
     return
   }
 
   creating.value = true
-  error.value = ''
-  success.value = ''
+  createError.value = ''
 
   try {
     const groupIds = await resolveGroupIds(newContainer.value)
@@ -1246,17 +1252,16 @@ const createContainer = async () => {
       success.value = `已开始后台恢复容器 "${response.data.restore.name}"，可在恢复任务状态中查看进度`
       startRestorePolling()
     } else {
+      await loadContainers()
       success.value = '容器创建成功'
+      createWarnings.value = response.data?.warnings || []
     }
     creating.value = false
     closeCreateDialog()
-    // 延迟刷新列表，等待容器创建完成
-    setTimeout(() => {
-      loadContainers()
-    }, 2000)
   } catch (err) {
-    error.value = err.response?.data?.error || err.message || '创建容器失败'
-    creating.value = false // 出错时允许关闭对话框
+    if (err.response?.data?.containerCreated) await loadContainers()
+    createError.value = err.response?.data?.error || err.message || '创建容器失败'
+    creating.value = false
   }
 }
 
@@ -1567,8 +1572,8 @@ const closeConfigDialog = () => {
 }
 
 const closeCreateDialog = () => {
+  if (creating.value) return
   showCreateDialog.value = false
-  creating.value = false
   newContainer.value = {
     name: '',
     password: '',
@@ -1579,13 +1584,15 @@ const closeCreateDialog = () => {
     groupIds: [],
     groupInput: '',
   }
-  error.value = ''
+  createError.value = ''
 }
 
 const openCreateDialog = async () => {
   showCreateDialog.value = true
   error.value = ''
   success.value = ''
+  createError.value = ''
+  createWarnings.value = []
   newContainer.value = {
     name: '',
     password: '',

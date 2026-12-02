@@ -708,22 +708,25 @@ func min(a, b int) int {
 	return b
 }
 
-func (s *LxcService) CreateContainer(req models.CreateLxcRequest) error {
+func (s *LxcService) CreateContainer(req models.CreateLxcRequest) ([]string, error) {
 	name := strings.TrimSpace(req.Name)
-	password := strings.TrimSpace(req.Password)
+	password := req.Password
 	sourceType := strings.TrimSpace(req.SourceType)
 	if sourceType == "" {
 		sourceType = models.LxcCreateSourceDefaultImage
 	}
-	if name == "" {
-		return fmt.Errorf("容器名称不能为空")
+	if !storageNamePattern.MatchString(name) {
+		return nil, fmt.Errorf("容器名称无效")
 	}
-	if password == "" {
-		return fmt.Errorf("Root 密码不能为空")
+	if strings.TrimSpace(password) == "" {
+		return nil, fmt.Errorf("Root 密码不能为空")
+	}
+	if strings.ContainsAny(password, "\r\n\x00") {
+		return nil, fmt.Errorf("Root 密码不能包含换行符或空字符")
 	}
 	release, err := lockLxcOperation(name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer release()
 	pool := strings.TrimSpace(req.StoragePool)
@@ -732,12 +735,12 @@ func (s *LxcService) CreateContainer(req models.CreateLxcRequest) error {
 	}
 	if pool != "" {
 		if err := validateStoragePool(pool); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	groupService := NewLxcGroupService()
 	if err := groupService.ValidateGroupIDs(req.GroupIDs); err != nil {
-		return err
+		return nil, err
 	}
 
 	switch sourceType {
@@ -749,53 +752,28 @@ func (s *LxcService) CreateContainer(req models.CreateLxcRequest) error {
 				image = strings.TrimSpace(s.cfg.LxcImage)
 			}
 		}
-		if err := s.createContainerFromImage(name, password, image, pool); err != nil {
-			return err
+		args := appendPoolFlag([]string{"init", image, name}, pool)
+		if _, err := lxcStorageCommand(10*time.Minute, args...); err != nil {
+			return nil, fmt.Errorf("初始化容器失败（镜像 %s），未继续配置同名实例: %w", image, err)
 		}
-		return groupService.SetContainerGroups(name, req.GroupIDs)
 	case models.LxcCreateSourceBackup:
-		if err := s.createContainerFromBackup(name, password, strings.TrimSpace(req.BackupFile), pool); err != nil {
-			return err
+		if err := s.createContainerFromBackup(name, strings.TrimSpace(req.BackupFile), pool); err != nil {
+			return nil, err
 		}
-		return groupService.SetContainerGroups(name, req.GroupIDs)
 	default:
-		return fmt.Errorf("不支持的创建来源: %s", sourceType)
+		return nil, fmt.Errorf("不支持的创建来源: %s", sourceType)
 	}
-}
-
-func (s *LxcService) createContainerFromImage(name, password, image, pool string) error {
-	// 1. 创建容器
-	args := appendPoolFlag([]string{"launch", image, name, "-c", "nvidia.runtime=true"}, pool)
-	cmd := exec.Command("lxc", args...)
-	output, err := cmd.CombinedOutput()
+	warnings, err := s.finishProvision(name, password, pool, sourceType == models.LxcCreateSourceBackup)
 	if err != nil {
-		outputStr := string(output)
-		// 如果容器正在创建中或已存在，等待并继续
-		if strings.Contains(outputStr, "Instance is busy") ||
-			strings.Contains(outputStr, "already exists") ||
-			strings.Contains(outputStr, "already exist") {
-			// 等待容器创建完成
-			s.waitForContainerRunning(name, 60)
-		} else {
-			return fmt.Errorf("创建容器失败(镜像: %s): %v, 输出: %s", image, err, outputStr)
-		}
+		return nil, err
 	}
-
-	// 2. 等待容器启动
-	s.waitForContainerRunning(name, 60)
-
-	// 3. 设置磁盘和 GPU 设备
-	configureRootDiskAndGPU(name)
-
-	// 5. 配置SSH
-	if err := s.configureSSH(name, password); err != nil {
-		return fmt.Errorf("配置SSH失败: %v", err)
+	if err := groupService.SetContainerGroups(name, req.GroupIDs); err != nil {
+		return nil, &LxcProvisionError{Name: name, Stage: "保存分组", Cause: err}
 	}
-
-	return nil
+	return warnings, nil
 }
 
-func (s *LxcService) createContainerFromBackup(targetName, password, backupFile, pool string) error {
+func (s *LxcService) createContainerFromBackup(targetName, backupFile, pool string) error {
 	targetName = strings.TrimSpace(targetName)
 	if targetName == "" {
 		return fmt.Errorf("容器名称不能为空")
@@ -835,21 +813,7 @@ func (s *LxcService) createContainerFromBackup(targetName, password, backupFile,
 		return fmt.Errorf("清理同名残留资源失败: %v", err)
 	}
 
-	if err := s.importBackupWithTargetName(backupPath, targetName, pool); err != nil {
-		return err
-	}
-
-	configureRootDiskAndGPU(targetName)
-
-	if err := s.configureHostname(targetName); err != nil {
-		return fmt.Errorf("配置容器 hostname 失败: %v", err)
-	}
-
-	if err := s.configureSSH(targetName, password); err != nil {
-		return fmt.Errorf("配置SSH失败: %v", err)
-	}
-
-	return nil
+	return s.importBackupWithTargetName(backupPath, targetName, pool)
 }
 
 func (s *LxcService) importBackupWithTargetName(backupPath, targetName, pool string) error {
@@ -866,10 +830,10 @@ func (s *LxcService) importBackupWithTargetName(backupPath, targetName, pool str
 	var lastOutput string
 	for attempt := 0; attempt < 3; attempt++ {
 		args := appendPoolFlag([]string{"import", backupPath, targetName, "--device", "eth0,hwaddr=" + macAddress}, pool)
-		output, err := exec.Command("lxc", args...).CombinedOutput()
+		output, err := exec.Command("lxc", append([]string{"--force-local"}, args...)...).CombinedOutput()
 		if err == nil {
 			if err := setLxcUUID(targetName, uuid, true); err != nil {
-				return fmt.Errorf("容器已导入，但身份初始化失败，恢复流程已停止: %w", err)
+				return &LxcProvisionError{Name: targetName, Stage: "初始化恢复容器身份", Cause: err}
 			}
 			return nil
 		}
@@ -1313,26 +1277,7 @@ func removeStaleImportMountDir(path string) error {
 	return os.RemoveAll(path)
 }
 
-func configureRootDiskAndGPU(name string) {
-	cmd := exec.Command("lxc", "config", "device", "set", name, "root", "size", "200GB")
-	if output, err := cmd.CombinedOutput(); err != nil {
-		_ = output
-	}
-
-	cmd = exec.Command("lxc", "config", "device", "add", name, "gpu", "gpu")
-	if output, err := cmd.CombinedOutput(); err != nil {
-		outputStr := string(output)
-		if !strings.Contains(outputStr, "already exists") && !strings.Contains(outputStr, "already exist") {
-			_ = output
-		}
-	}
-}
-
 func (s *LxcService) configureHostname(name string) error {
-	if err := s.waitForContainerRunning(name, 60); err != nil {
-		return fmt.Errorf("容器未运行或无法访问: %v", err)
-	}
-
 	hostnameFile := name + "/etc/hostname"
 	pushCmd := exec.Command("lxc", "file", "push", "--uid", "0", "--gid", "0", "--mode", "0644", "-", hostnameFile)
 	pushCmd.Stdin = strings.NewReader(name + "\n")
@@ -1377,66 +1322,15 @@ fi`
 	return nil
 }
 
-func (s *LxcService) configureSSH(name, password string) error {
-	// 等待容器启动
-	if err := s.waitForContainerRunning(name, 60); err != nil {
-		// 如果等待失败，尝试启动容器
-		cmd := exec.Command("lxc", "start", name)
-		cmd.Run() // 忽略启动错误
-		// 再次等待
-		s.waitForContainerRunning(name, 30)
-	}
-
-	// 在设置密码前，最后确认容器正在运行
-	cmd := exec.Command("lxc", "exec", name, "--", "true")
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("容器无法执行命令，可能未运行: %v", err)
-	}
-
-	if err := s.setRootPassword(name, password); err != nil {
-		return err
-	}
-
-	// 启动SSH服务（如果还没启动）
-	cmd = exec.Command("lxc", "exec", name, "--", "bash", "-c", "systemctl enable ssh && systemctl start ssh")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		// 忽略启动错误，可能已经启动
-		_ = output
-	}
-
-	// 配置SSH允许root登录和密码登录
-	// 使用更全面的sed命令来处理各种配置情况
-	sshConfig := `sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
-sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
-sed -i 's/^#*KbdInteractiveAuthentication.*/KbdInteractiveAuthentication yes/' /etc/ssh/sshd_config
-grep -q "^PermitRootLogin" /etc/ssh/sshd_config || echo "PermitRootLogin yes" >> /etc/ssh/sshd_config
-grep -q "^PasswordAuthentication" /etc/ssh/sshd_config || echo "PasswordAuthentication yes" >> /etc/ssh/sshd_config
-grep -q "^KbdInteractiveAuthentication" /etc/ssh/sshd_config || echo "KbdInteractiveAuthentication yes" >> /etc/ssh/sshd_config
-systemctl restart ssh || service ssh restart || /etc/init.d/ssh restart`
-
-	cmd = exec.Command("lxc", "exec", name, "--", "bash", "-c", sshConfig)
-	output, err = cmd.CombinedOutput()
-	if err != nil {
-		// SSH重启可能失败，但不影响配置
-		if !strings.Contains(string(output), "restart") {
-			return fmt.Errorf("配置SSH失败: %v, 输出: %s", err, string(output))
-		}
-	}
-
-	return nil
-}
-
 func (s *LxcService) setRootPassword(name, password string) error {
-	password = strings.TrimSpace(password)
-	if password == "" {
+	if strings.TrimSpace(password) == "" {
 		return fmt.Errorf("Root 密码不能为空")
 	}
-	if strings.ContainsAny(password, "\r\n") {
-		return fmt.Errorf("Root 密码不能包含换行符")
+	if strings.ContainsAny(password, "\r\n\x00") {
+		return fmt.Errorf("Root 密码不能包含换行符或空字符")
 	}
 
-	cmd := exec.Command("lxc", "exec", name, "--", "chpasswd")
+	cmd := exec.Command("lxc", "--force-local", "exec", name, "--", "chpasswd")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("创建stdin管道失败: %v", err)

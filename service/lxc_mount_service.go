@@ -6,12 +6,76 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
 
 func editableDirectoryMount(device map[string]string) bool {
 	return device["type"] == "disk" && device["pool"] == "" && device["path"] != "" && device["path"] != "/" && filepath.IsAbs(device["source"])
+}
+
+func isReadonlyDevice(device map[string]string) bool {
+	switch strings.ToLower(device["readonly"]) {
+	case "true", "1", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func ListLxcMountTemplates(targetName string) ([]models.LxcMountTemplate, error) {
+	if !storageNamePattern.MatchString(targetName) {
+		return nil, fmt.Errorf("无效的容器名称")
+	}
+	var instances []storageInstance
+	if err := readStorageJSON(&instances, "query", "/1.0/instances?recursion=1"); err != nil {
+		return nil, err
+	}
+	for _, target := range instances {
+		if target.Name == targetName && target.Type == "container" {
+			mountpoints, err := LxcStorageMountpoints()
+			if err != nil {
+				return nil, err
+			}
+			return lxcMountTemplates(target, instances, mountpoints), nil
+		}
+	}
+	return nil, fmt.Errorf("未找到目标 LXD 容器")
+}
+
+func lxcMountTemplates(target storageInstance, instances []storageInstance, mountpoints []string) []models.LxcMountTemplate {
+	byDevice := make(map[string]models.LxcMountTemplate)
+	for _, instance := range instances {
+		if instance.Name == target.Name || instance.Type != "container" || instance.Location != target.Location {
+			continue
+		}
+		for name, device := range instance.ExpandedDevices {
+			if !storageNamePattern.MatchString(name) || hasLxcDevice(target, name) || !editableDirectoryMount(device) {
+				continue
+			}
+			source, path := device["source"], device["path"]
+			if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Clean(source) != source || !onLxcStorageMountpoint(source, mountpoints) {
+				continue
+			}
+			// Use a stable source when several containers expose the same device name.
+			if previous, exists := byDevice[name]; !exists || instance.Name < previous.SourceContainer {
+				byDevice[name] = models.LxcMountTemplate{Name: name, Source: source, Path: path, Readonly: isReadonlyDevice(device), SourceContainer: instance.Name}
+			}
+		}
+	}
+	templates := make([]models.LxcMountTemplate, 0, len(byDevice))
+	for _, template := range byDevice {
+		templates = append(templates, template)
+	}
+	sort.Slice(templates, func(i, j int) bool { return templates[i].Name < templates[j].Name })
+	return templates
+}
+
+func hasLxcDevice(instance storageInstance, name string) bool {
+	_, expanded := instance.ExpandedDevices[name]
+	_, local := instance.Devices[name]
+	return expanded || local
 }
 
 func ChangeLxcMount(instanceName, deviceName string, mount *models.LxcStorageMount, create bool) error {
@@ -31,7 +95,7 @@ func ChangeLxcMount(instanceName, deviceName string, mount *models.LxcStorageMou
 		return fmt.Errorf("目录挂载仅支持 LXD 容器")
 	}
 	device, exists := instance.ExpandedDevices[deviceName]
-	if create && exists {
+	if create && hasLxcDevice(instance, deviceName) {
 		return fmt.Errorf("设备 %s 已存在", deviceName)
 	}
 	if !create && (!exists || !editableDirectoryMount(device) || !editableDirectoryMount(instance.Devices[deviceName])) {
@@ -87,10 +151,17 @@ func validateDirectoryMount(instance storageInstance, deviceName string, mount m
 	if err != nil {
 		return err
 	}
-	for _, path := range mountpoints {
-		if strings.HasPrefix(mount.Source, path+"/") {
-			return nil
-		}
+	if onLxcStorageMountpoint(mount.Source, mountpoints) {
+		return nil
 	}
 	return fmt.Errorf("宿主机目录需位于 /mnt、/media 或 /srv 下已挂载的本地磁盘内")
+}
+
+func onLxcStorageMountpoint(source string, mountpoints []string) bool {
+	for _, mountpoint := range mountpoints {
+		if strings.HasPrefix(source, mountpoint+"/") {
+			return true
+		}
+	}
+	return false
 }

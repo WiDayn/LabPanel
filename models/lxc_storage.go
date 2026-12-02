@@ -19,6 +19,19 @@ type LxcStorageMount struct {
 	Editable bool   `json:"editable"`
 }
 
+type LxcStorageMountList struct {
+	Mounts      []LxcStorageMount `json:"mounts"`
+	DeviceNames []string          `json:"deviceNames"`
+}
+
+type LxcMountTemplate struct {
+	Name            string `json:"name"`
+	Source          string `json:"source"`
+	Path            string `json:"path"`
+	Readonly        bool   `json:"readonly"`
+	SourceContainer string `json:"sourceContainer"`
+}
+
 type LxcStorageMove struct {
 	Name       string    `json:"name"`
 	SourcePool string    `json:"sourcePool"`

@@ -132,6 +132,7 @@ func main() {
 			auth.GET("/lxc/storage", handlers.GetLxcStorage)
 			auth.POST("/lxc/storage/pools", handlers.CreateLxcStoragePool)
 			auth.GET("/lxc/storage/mounts/:name", handlers.GetLxcStorageMounts)
+			auth.GET("/lxc/storage/mounts/:name/templates", handlers.GetLxcMountTemplates)
 			auth.POST("/lxc/storage/mounts/:name", handlers.SaveLxcStorageMount)
 			auth.PUT("/lxc/storage/mounts/:name/:device", handlers.SaveLxcStorageMount)
 			auth.DELETE("/lxc/storage/mounts/:name/:device", handlers.DeleteLxcStorageMount)

@@ -224,6 +224,10 @@ lxc version
 lxc list
 ```
 
+- Creation and restore use the requested storage pool, then `LXC_STORAGE_POOL`, then LXD's default selection. LabPanel does not switch pools to get quotas. It attempts a default 200 GB root limit when no root limit is configured and the backend supports it. A `dir` pool without ext4/XFS project quotas reports that the default limit was not applied.
+- New and restored containers default to all host NVIDIA GPUs. LabPanel uses an unfiltered GPU device with `nvidia.runtime` on legacy LXD, and `nvidia.com/gpu=all` on CDI-capable releases that removed the legacy option. If LXD rejects a backup containing retired NVIDIA options, remove those options on a compatible LXD instance and re-export; LabPanel does not rewrite the original archive.
+- LabPanel waits for cloud-init if it is installed, and verifies the effective OpenSSH configuration. Images must include an OpenSSH server. If initialization succeeds but later configuration fails, LabPanel keeps the instance and reports the failing stage.
+
 ## Local Development
 
 ```bash

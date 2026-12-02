@@ -3,6 +3,7 @@ package handlers
 import (
 	"LabPanel/models"
 	"LabPanel/service"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -40,11 +41,6 @@ func CreateLxcContainer(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		if err := groupService.SetContainerGroups(req.Name, req.GroupIDs); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-
 		c.JSON(http.StatusOK, models.RestoreLxcResponse{
 			Message: "恢复任务已启动",
 			Restore: *restore,
@@ -53,12 +49,20 @@ func CreateLxcContainer(c *gin.Context) {
 	}
 
 	lxcService := service.NewLxcService()
-	if err := lxcService.CreateContainer(req); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	warnings, err := lxcService.CreateContainer(req)
+	if err != nil {
+		var partial *service.LxcProvisionError
+		body := gin.H{"error": err.Error()}
+		if errors.As(err, &partial) {
+			body["containerCreated"] = true
+			body["container"] = partial.Name
+			body["stage"] = partial.Stage
+		}
+		c.JSON(http.StatusInternalServerError, body)
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "容器创建成功"})
+	c.JSON(http.StatusOK, gin.H{"message": "容器创建成功", "warnings": warnings})
 }
 
 func GetLxcBackupArchives(c *gin.Context) {

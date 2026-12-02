@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import api from '@/utils/api'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
@@ -8,6 +8,7 @@ const props = defineProps({ name: { type: String, required: true } })
 const emit = defineEmits(['busy', 'changed'])
 const endpoint = `/lxc/storage/mounts/${encodeURIComponent(props.name)}`
 const mounts = ref([])
+const deviceNames = ref([])
 const loading = ref(false)
 const saving = ref(false)
 const loaded = ref(false)
@@ -15,6 +16,13 @@ const error = ref('')
 const draft = ref(null)
 const editing = ref(false)
 const removing = ref(null)
+const templates = ref([])
+const templateName = ref('')
+const loadingTemplates = ref(false)
+const templateError = ref(false)
+const mountModes = [{ label: '只读', readonly: true }, { label: '读写', readonly: false }]
+const duplicateDevice = computed(() => !editing.value && deviceNames.value.includes(draft.value?.name.trim()))
+const availableTemplates = computed(() => templates.value.filter(template => !deviceNames.value.includes(template.name)))
 
 async function loadMounts() {
   loading.value = true
@@ -22,6 +30,7 @@ async function loadMounts() {
   try {
     const { data } = await api.get(endpoint, { timeout: 15000 })
     mounts.value = data.mounts || []
+    deviceNames.value = data.deviceNames || mounts.value.map(mount => mount.name)
     loaded.value = true
   } catch (err) {
     loaded.value = false
@@ -31,14 +40,42 @@ async function loadMounts() {
   }
 }
 
+async function loadTemplates() {
+  if (loadingTemplates.value) return
+  loadingTemplates.value = true
+  templateError.value = false
+  templates.value = []
+  try {
+    const { data } = await api.get(`${endpoint}/templates`, { timeout: 20000 })
+    templates.value = data.templates || []
+  } catch {
+    templateError.value = true
+  } finally {
+    loadingTemplates.value = false
+  }
+}
+
 function edit(mount) {
   removing.value = null
   error.value = ''
   editing.value = !!mount
+  templateName.value = ''
   draft.value = mount ? { ...mount } : { name: '', source: '', path: '', readonly: true }
+  if (!mount) loadTemplates()
+}
+
+function applyTemplate(name) {
+  templateName.value = name
+  const template = availableTemplates.value.find(item => item.name === name)
+  if (template) {
+    const { name, source, path, readonly } = template
+    draft.value = { name, source, path, readonly }
+    error.value = ''
+  }
 }
 
 async function save() {
+  if (duplicateDevice.value) return
   const { name, source, path, readonly } = draft.value
   const payload = { name: name.trim(), source, path, readonly }
   await submit(() => editing.value
@@ -98,25 +135,59 @@ onMounted(loadMounts)
     <form v-if="draft" class="space-y-3 border-t pt-3" @submit.prevent="save">
       <fieldset :disabled="saving" class="space-y-3">
         <legend class="mb-2 text-sm font-semibold">{{ editing ? '编辑挂载' : '新增挂载' }}</legend>
+        <div v-if="!editing" class="space-y-1">
+          <label class="block text-sm font-medium">
+            复用其他容器挂载
+            <select
+              :value="templateName"
+              :disabled="loadingTemplates || !availableTemplates.length"
+              class="mt-1 h-10 w-full min-w-0 truncate rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:bg-gray-50 disabled:text-gray-600"
+              @change="applyTemplate($event.target.value)"
+            >
+              <option value="">{{ loadingTemplates ? '正在读取挂载…' : templateError ? '无法读取挂载' : availableTemplates.length ? '手动填写' : '暂无可复用挂载' }}</option>
+              <option v-for="template in availableTemplates" :key="template.name" :value="template.name">
+                {{ template.name }} · {{ template.sourceContainer }}
+              </option>
+            </select>
+          </label>
+          <Button v-if="templateError" size="sm" variant="outline" @click="loadTemplates">重试</Button>
+        </div>
         <label class="block text-sm font-medium">
           设备名
-          <Input v-model="draft.name" class="mt-1" maxlength="63" :disabled="editing" required />
+          <Input
+            v-model="draft.name"
+            class="mt-1"
+            maxlength="63"
+            :disabled="editing"
+            :aria-invalid="duplicateDevice || undefined"
+            :aria-describedby="duplicateDevice ? 'mount-device-conflict' : undefined"
+            required
+          />
         </label>
+        <p v-if="duplicateDevice" id="mount-device-conflict" role="alert" class="text-sm text-red-700">此设备名已在当前容器中使用。</p>
         <div class="grid gap-3 sm:grid-cols-2">
           <label class="block text-sm font-medium">
             宿主机目录
-            <Input v-model="draft.source" class="mt-1" placeholder="/mnt/sata0n1/Development" required />
+            <Input v-model="draft.source" class="mt-1" required />
           </label>
           <label class="block text-sm font-medium">
             容器路径
-            <Input v-model="draft.path" class="mt-1" placeholder="/root/Development" required />
+            <Input v-model="draft.path" class="mt-1" required />
           </label>
         </div>
-        <label class="flex items-center gap-2 text-sm"><input v-model="draft.readonly" type="checkbox" /> 只读</label>
+        <fieldset>
+          <legend class="mb-1 text-sm font-medium">访问模式</legend>
+          <div class="inline-grid grid-cols-2 gap-1 rounded-md border border-gray-200 bg-gray-50 p-1">
+            <label v-for="mode in mountModes" :key="mode.label" class="cursor-pointer text-sm">
+              <input v-model="draft.readonly" name="mount-access" type="radio" :value="mode.readonly" class="peer sr-only" />
+              <span class="flex h-8 items-center justify-center whitespace-nowrap rounded px-4 font-medium text-gray-700 hover:bg-gray-100 peer-checked:bg-blue-100 peer-checked:text-blue-800 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-blue-600 peer-disabled:opacity-50">{{ mode.label }}</span>
+            </label>
+          </div>
+        </fieldset>
       </fieldset>
       <div class="flex justify-end gap-2">
         <Button variant="outline" :disabled="saving" @click="draft = null">取消</Button>
-        <Button type="submit" :disabled="saving || !loaded">{{ saving ? '保存中…' : '保存挂载' }}</Button>
+        <Button type="submit" :disabled="saving || !loaded || duplicateDevice">{{ saving ? '保存中…' : '保存挂载' }}</Button>
       </div>
     </form>
     <div v-if="removing" class="space-y-3 border-t pt-3">

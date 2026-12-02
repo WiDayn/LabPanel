@@ -119,16 +119,19 @@ type LxcBackupStatusListResponse struct {
 }
 
 type LxcRestoreStatus struct {
-	Name       string     `json:"name"`
-	TaskID     string     `json:"taskId"`
-	Status     string     `json:"status"`
-	Stage      string     `json:"stage"`
-	Progress   int        `json:"progress"`
-	Message    string     `json:"message"`
-	BackupFile string     `json:"backupFile"`
-	StartedAt  time.Time  `json:"startedAt"`
-	UpdatedAt  time.Time  `json:"updatedAt"`
-	FinishedAt *time.Time `json:"finishedAt"`
+	Name             string     `json:"name"`
+	TaskID           string     `json:"taskId"`
+	Status           string     `json:"status"`
+	Stage            string     `json:"stage"`
+	Progress         int        `json:"progress"`
+	Message          string     `json:"message"`
+	ContainerCreated bool       `json:"containerCreated,omitempty"`
+	FailureStage     string     `json:"failureStage,omitempty"`
+	Warnings         []string   `json:"warnings,omitempty"`
+	BackupFile       string     `json:"backupFile"`
+	StartedAt        time.Time  `json:"startedAt"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
+	FinishedAt       *time.Time `json:"finishedAt"`
 }
 
 type RestoreLxcResponse struct {

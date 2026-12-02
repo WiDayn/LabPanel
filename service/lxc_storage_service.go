@@ -31,6 +31,8 @@ type storagePoolInfoJSON struct {
 }
 
 type storageInstance struct {
+	Name            string
+	Location        string
 	Type            string
 	Status          string
 	Config          map[string]string
@@ -171,22 +173,32 @@ func readStorageInstance(name string) (storageInstance, error) {
 	return instance, err
 }
 
-func LxcStorageMounts(name string) ([]models.LxcStorageMount, error) {
+func LxcStorageMounts(name string) (models.LxcStorageMountList, error) {
 	instance, err := readStorageInstance(name)
 	if err != nil {
-		return nil, err
+		return models.LxcStorageMountList{}, err
 	}
 	mounts := make([]models.LxcStorageMount, 0)
 	for name, device := range instance.ExpandedDevices {
 		if device["type"] == "disk" && device["path"] != "/" {
 			mounts = append(mounts, models.LxcStorageMount{
 				Name: name, Source: device["source"], Path: device["path"], Pool: device["pool"],
-				Readonly: device["readonly"] == "true", Editable: editableDirectoryMount(instance.Devices[name]),
+				Readonly: isReadonlyDevice(device), Editable: editableDirectoryMount(instance.Devices[name]),
 			})
 		}
 	}
 	sort.Slice(mounts, func(left, right int) bool { return mounts[left].Name < mounts[right].Name })
-	return mounts, nil
+	deviceNames := make([]string, 0, len(instance.ExpandedDevices))
+	for name := range instance.ExpandedDevices {
+		deviceNames = append(deviceNames, name)
+	}
+	for name := range instance.Devices {
+		if _, present := instance.ExpandedDevices[name]; !present {
+			deviceNames = append(deviceNames, name)
+		}
+	}
+	sort.Strings(deviceNames)
+	return models.LxcStorageMountList{Mounts: mounts, DeviceNames: deviceNames}, nil
 }
 
 func validateStoragePool(name string) error {
