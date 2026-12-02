@@ -28,7 +28,15 @@ Thumbs.db
 # Environment
 .env
 
+# Keep the repository guides; ignore panel-managed documents and their index.
 /docs/*
+!/docs/README.md
+!/docs/installation.md
+!/docs/configuration.md
+!/docs/lxd.md
+!/docs/frp-public-access.md
+!/docs/development.md
+!/docs/operator-guide.md
 
 backups/*
 

@@ -14,14 +14,18 @@ const saving = ref(false)
 const loaded = ref(false)
 const error = ref('')
 const draft = ref(null)
-const editing = ref(false)
+const originalName = ref('')
+const editing = computed(() => originalName.value !== '')
 const removing = ref(null)
 const templates = ref([])
 const templateName = ref('')
 const loadingTemplates = ref(false)
 const templateError = ref(false)
 const mountModes = [{ label: '只读', readonly: true }, { label: '读写', readonly: false }]
-const duplicateDevice = computed(() => !editing.value && deviceNames.value.includes(draft.value?.name.trim()))
+const duplicateDevice = computed(() => {
+  const name = draft.value?.name.trim()
+  return !!name && name !== originalName.value && deviceNames.value.includes(name)
+})
 const availableTemplates = computed(() => templates.value.filter(template => !deviceNames.value.includes(template.name)))
 
 async function loadMounts() {
@@ -58,7 +62,7 @@ async function loadTemplates() {
 function edit(mount) {
   removing.value = null
   error.value = ''
-  editing.value = !!mount
+  originalName.value = mount?.name ?? ''
   templateName.value = ''
   draft.value = mount ? { ...mount } : { name: '', source: '', path: '', readonly: true }
   if (!mount) loadTemplates()
@@ -79,7 +83,7 @@ async function save() {
   const { name, source, path, readonly } = draft.value
   const payload = { name: name.trim(), source, path, readonly }
   await submit(() => editing.value
-    ? api.put(`${endpoint}/${encodeURIComponent(name)}`, payload, { timeout: 45000 })
+    ? api.put(`${endpoint}/${encodeURIComponent(originalName.value)}`, payload, { timeout: 45000 })
     : api.post(endpoint, payload, { timeout: 45000 }))
 }
 
@@ -158,7 +162,6 @@ onMounted(loadMounts)
             v-model="draft.name"
             class="mt-1"
             maxlength="63"
-            :disabled="editing"
             :aria-invalid="duplicateDevice || undefined"
             :aria-describedby="duplicateDevice ? 'mount-device-conflict' : undefined"
             required

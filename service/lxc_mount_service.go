@@ -79,6 +79,9 @@ func hasLxcDevice(instance storageInstance, name string) bool {
 }
 
 func ChangeLxcMount(instanceName, deviceName string, mount *models.LxcStorageMount, create bool) error {
+	if !storageNamePattern.MatchString(instanceName) {
+		return fmt.Errorf("无效的容器名称")
+	}
 	if !storageNamePattern.MatchString(deviceName) {
 		return fmt.Errorf("设备名须以字母或数字开头，仅允许字母、数字、点、横线和下划线，最长 63 个字符")
 	}
@@ -87,6 +90,12 @@ func ChangeLxcMount(instanceName, deviceName string, mount *models.LxcStorageMou
 		return err
 	}
 	defer release()
+	if !create && mount != nil && mount.Name != "" && mount.Name != deviceName {
+		if !storageNamePattern.MatchString(mount.Name) {
+			return fmt.Errorf("新设备名须以字母或数字开头，仅允许字母、数字、点、横线和下划线，最长 63 个字符")
+		}
+		return renameLxcMount(instanceName, deviceName, *mount)
+	}
 	instance, err := readStorageInstance(instanceName)
 	if err != nil {
 		return err
@@ -102,14 +111,8 @@ func ChangeLxcMount(instanceName, deviceName string, mount *models.LxcStorageMou
 		return fmt.Errorf("只能修改容器自有的宿主机目录挂载")
 	}
 	if mount == nil {
-		for _, profileName := range instance.Profiles {
-			var profile struct{ Devices map[string]map[string]string }
-			if err := readStorageJSON(&profile, "query", "/1.0/profiles/"+url.PathEscape(profileName)); err != nil {
-				return err
-			}
-			if _, inherited := profile.Devices[deviceName]; inherited {
-				return fmt.Errorf("移除此设备会恢复配置档 %s 的同名设备，请在配置档中处理", profileName)
-			}
+		if err := checkLxcMountRemoval(instance, deviceName); err != nil {
+			return err
 		}
 		_, err = lxcStorageCommand(20*time.Second, "config", "device", "remove", instanceName, deviceName)
 		return err
@@ -125,6 +128,19 @@ func ChangeLxcMount(instanceName, deviceName string, mount *models.LxcStorageMou
 	args = append(args, "source="+mount.Source, "path="+mount.Path, fmt.Sprintf("readonly=%t", mount.Readonly))
 	_, err = lxcStorageCommand(20*time.Second, args...)
 	return err
+}
+
+func checkLxcMountRemoval(instance storageInstance, name string) error {
+	for _, profileName := range instance.Profiles {
+		var profile struct{ Devices map[string]map[string]string }
+		if err := readStorageJSON(&profile, "query", "/1.0/profiles/"+url.PathEscape(profileName)); err != nil {
+			return err
+		}
+		if _, inherited := profile.Devices[name]; inherited {
+			return fmt.Errorf("变更此设备会恢复配置档 %s 的同名设备，请在配置档中处理", profileName)
+		}
+	}
+	return nil
 }
 
 func validateDirectoryMount(instance storageInstance, deviceName string, mount models.LxcStorageMount) error {
