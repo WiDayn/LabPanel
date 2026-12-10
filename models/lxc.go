@@ -124,6 +124,8 @@ type LxcRestoreStatus struct {
 	Status           string     `json:"status"`
 	Stage            string     `json:"stage"`
 	Progress         int        `json:"progress"`
+	ImageDownloadPct *int       `json:"imageDownloadPct,omitempty"`
+	ImageDownload    string     `json:"imageDownload,omitempty"`
 	Message          string     `json:"message"`
 	ContainerCreated bool       `json:"containerCreated,omitempty"`
 	FailureStage     string     `json:"failureStage,omitempty"`

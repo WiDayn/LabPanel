@@ -5,6 +5,7 @@ import (
 	"LabPanel/service"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -29,20 +30,21 @@ func CreateLxcContainer(c *gin.Context) {
 		return
 	}
 
-	if req.SourceType == models.LxcCreateSourceBackup {
+	req.SourceType = strings.TrimSpace(req.SourceType)
+	if req.SourceType == models.LxcCreateSourceBackup || c.Query("async") == "1" {
 		groupService := service.NewLxcGroupService()
 		if err := groupService.ValidateGroupIDs(req.GroupIDs); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 
-		restore, err := service.GetLxcRestoreManager().StartRestore(req)
+		restore, err := service.GetLxcRestoreManager().StartProvision(req)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusOK, models.RestoreLxcResponse{
-			Message: "恢复任务已启动",
+			Message: "容器任务已提交",
 			Restore: *restore,
 		})
 		return

@@ -708,27 +708,51 @@ func min(a, b int) int {
 	return b
 }
 
+func normalizeLxcCreateRequest(req models.CreateLxcRequest) (models.CreateLxcRequest, error) {
+	req.Name = strings.TrimSpace(req.Name)
+	req.SourceType = strings.TrimSpace(req.SourceType)
+	req.Image = strings.TrimSpace(req.Image)
+	req.BackupFile = strings.TrimSpace(req.BackupFile)
+	if req.SourceType == "" {
+		req.SourceType = models.LxcCreateSourceDefaultImage
+	}
+	if !storageNamePattern.MatchString(req.Name) {
+		return req, fmt.Errorf("容器名称无效")
+	}
+	if strings.TrimSpace(req.Password) == "" {
+		return req, fmt.Errorf("Root 密码不能为空")
+	}
+	if strings.ContainsAny(req.Password, "\r\n\x00") {
+		return req, fmt.Errorf("Root 密码不能包含换行符或空字符")
+	}
+	switch req.SourceType {
+	case models.LxcCreateSourceDefaultImage, models.LxcCreateSourceCustomImage:
+	case models.LxcCreateSourceBackup:
+		if req.BackupFile == "" {
+			return req, fmt.Errorf("请选择备份文件")
+		}
+	default:
+		return req, fmt.Errorf("不支持的创建来源: %s", req.SourceType)
+	}
+	return req, nil
+}
+
 func (s *LxcService) CreateContainer(req models.CreateLxcRequest) ([]string, error) {
-	name := strings.TrimSpace(req.Name)
-	password := req.Password
-	sourceType := strings.TrimSpace(req.SourceType)
-	if sourceType == "" {
-		sourceType = models.LxcCreateSourceDefaultImage
+	req, err := normalizeLxcCreateRequest(req)
+	if err != nil {
+		return nil, err
 	}
-	if !storageNamePattern.MatchString(name) {
-		return nil, fmt.Errorf("容器名称无效")
-	}
-	if strings.TrimSpace(password) == "" {
-		return nil, fmt.Errorf("Root 密码不能为空")
-	}
-	if strings.ContainsAny(password, "\r\n\x00") {
-		return nil, fmt.Errorf("Root 密码不能包含换行符或空字符")
-	}
-	release, err := lockLxcOperation(name)
+	release, err := lockLxcOperation(req.Name)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	return s.createContainerLocked(req)
+}
+
+// createContainerLocked requires the caller to hold the instance operation lock.
+func (s *LxcService) createContainerLocked(req models.CreateLxcRequest) ([]string, error) {
+	name, sourceType := req.Name, req.SourceType
 	pool := strings.TrimSpace(req.StoragePool)
 	if pool == "" && s.cfg != nil {
 		pool = s.cfg.LxcStoragePool
@@ -745,7 +769,7 @@ func (s *LxcService) CreateContainer(req models.CreateLxcRequest) ([]string, err
 
 	switch sourceType {
 	case models.LxcCreateSourceDefaultImage, models.LxcCreateSourceCustomImage:
-		image := strings.TrimSpace(req.Image)
+		image := req.Image
 		if sourceType == models.LxcCreateSourceDefaultImage || image == "" {
 			image = "ubuntu:22.04"
 			if s.cfg != nil && strings.TrimSpace(s.cfg.LxcImage) != "" {
@@ -753,17 +777,17 @@ func (s *LxcService) CreateContainer(req models.CreateLxcRequest) ([]string, err
 			}
 		}
 		args := appendPoolFlag([]string{"init", image, name}, pool)
-		if _, err := lxcStorageCommand(10*time.Minute, args...); err != nil {
+		if _, err := lxcStorageCommand(30*time.Minute, args...); err != nil {
 			return nil, fmt.Errorf("初始化容器失败（镜像 %s），未继续配置同名实例: %w", image, err)
 		}
 	case models.LxcCreateSourceBackup:
-		if err := s.createContainerFromBackup(name, strings.TrimSpace(req.BackupFile), pool); err != nil {
+		if err := s.createContainerFromBackup(name, req.BackupFile, pool); err != nil {
 			return nil, err
 		}
 	default:
 		return nil, fmt.Errorf("不支持的创建来源: %s", sourceType)
 	}
-	warnings, err := s.finishProvision(name, password, pool, sourceType == models.LxcCreateSourceBackup)
+	warnings, err := s.finishProvision(name, req.Password, pool, sourceType == models.LxcCreateSourceBackup)
 	if err != nil {
 		return nil, err
 	}
@@ -1330,35 +1354,8 @@ func (s *LxcService) setRootPassword(name, password string) error {
 		return fmt.Errorf("Root 密码不能包含换行符或空字符")
 	}
 
-	cmd := exec.Command("lxc", "--force-local", "exec", name, "--", "chpasswd")
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return fmt.Errorf("创建stdin管道失败: %v", err)
-	}
-
-	// 设置输出管道
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	// 启动命令
-	if err := cmd.Start(); err != nil {
-		stdin.Close()
-		return fmt.Errorf("启动命令失败: %v", err)
-	}
-
-	_, err = stdin.Write([]byte(fmt.Sprintf("root:%s\n", password)))
-	if err != nil {
-		stdin.Close()
-		cmd.Wait()
-		return fmt.Errorf("写入密码失败: %v", err)
-	}
-	stdin.Close()
-
-	// 等待命令完成
-	if err := cmd.Wait(); err != nil {
-		output := stdout.String() + stderr.String()
-		return fmt.Errorf("设置root密码失败: %v, 输出: %s", err, output)
+	if _, err := lxcHostCommand(30*time.Second, strings.NewReader("root:"+password+"\n"), "lxc", "--force-local", "exec", name, "--", "chpasswd"); err != nil {
+		return fmt.Errorf("设置 root 密码失败: %w", err)
 	}
 
 	return nil

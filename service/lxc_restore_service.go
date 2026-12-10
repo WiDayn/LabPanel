@@ -2,9 +2,13 @@ package service
 
 import (
 	"LabPanel/models"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,23 +31,18 @@ func GetLxcRestoreManager() *LxcRestoreManager {
 	return defaultLxcRestoreManager
 }
 
-func (m *LxcRestoreManager) StartRestore(req models.CreateLxcRequest) (*models.LxcRestoreStatus, error) {
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		return nil, fmt.Errorf("容器名称不能为空")
+func (m *LxcRestoreManager) StartProvision(req models.CreateLxcRequest) (*models.LxcRestoreStatus, error) {
+	return m.startProvision(req, func(req models.CreateLxcRequest) ([]string, error) {
+		return NewLxcService().createContainerLocked(req)
+	})
+}
+
+func (m *LxcRestoreManager) startProvision(req models.CreateLxcRequest, run func(models.CreateLxcRequest) ([]string, error)) (*models.LxcRestoreStatus, error) {
+	req, err := normalizeLxcCreateRequest(req)
+	if err != nil {
+		return nil, err
 	}
-	if strings.TrimSpace(req.Password) == "" {
-		return nil, fmt.Errorf("Root 密码不能为空")
-	}
-	if strings.ContainsAny(req.Password, "\r\n\x00") {
-		return nil, fmt.Errorf("Root 密码不能包含换行符或空字符")
-	}
-	backupFile := strings.TrimSpace(req.BackupFile)
-	if backupFile == "" {
-		return nil, fmt.Errorf("请选择备份文件")
-	}
-	req.Name = name
-	req.BackupFile = backupFile
+	name := req.Name
 
 	m.mu.Lock()
 	if existing, ok := m.restores[name]; ok && (existing.Status == models.LxcBackupStatusQueued || existing.Status == models.LxcBackupStatusRunning) {
@@ -51,16 +50,21 @@ func (m *LxcRestoreManager) StartRestore(req models.CreateLxcRequest) (*models.L
 		m.mu.Unlock()
 		return &statusCopy, nil
 	}
+	release, err := lockLxcOperation(name)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
 
 	now := time.Now()
 	status := &models.LxcRestoreStatus{
 		Name:       name,
-		TaskID:     fmt.Sprintf("%s-restore-%d", sanitizeBackupName(name), now.UnixNano()),
+		TaskID:     fmt.Sprintf("%s-provision-%d", sanitizeBackupName(name), now.UnixNano()),
 		Status:     models.LxcBackupStatusQueued,
 		Stage:      "queued",
 		Progress:   5,
-		Message:    "恢复任务已创建，等待后台导入",
-		BackupFile: backupFile,
+		Message:    "容器任务已提交",
+		BackupFile: req.BackupFile,
 		StartedAt:  now,
 		UpdatedAt:  now,
 	}
@@ -68,23 +72,30 @@ func (m *LxcRestoreManager) StartRestore(req models.CreateLxcRequest) (*models.L
 	statusCopy := *status
 	m.mu.Unlock()
 
-	go m.runRestore(req, status.TaskID)
+	go m.runProvision(req, statusCopy.TaskID, release, run)
 
 	return &statusCopy, nil
 }
 
-func (m *LxcRestoreManager) runRestore(req models.CreateLxcRequest, taskID string) {
-	name := strings.TrimSpace(req.Name)
-	lxcService := NewLxcService()
+func (m *LxcRestoreManager) runProvision(req models.CreateLxcRequest, taskID string, release func(), run func(models.CreateLxcRequest) ([]string, error)) {
+	name := req.Name
+	restored := req.SourceType == models.LxcCreateSourceBackup
 
 	m.updateStatus(name, taskID, func(status *models.LxcRestoreStatus) {
 		status.Status = models.LxcBackupStatusRunning
-		status.Stage = "importing"
+		status.Stage = "creating"
 		status.Progress = 20
-		status.Message = "正在后台导入备份包，20GB 备份可能需要几分钟，请勿重复创建同名容器"
+		status.Message = "正在准备镜像或初始化容器"
+		if restored {
+			status.Stage = "importing"
+			status.Message = "正在后台导入备份包并初始化容器"
+		}
 	})
 
-	warnings, err := lxcService.CreateContainer(req)
+	warnings, err := func() ([]string, error) {
+		defer release()
+		return run(req)
+	}()
 	if err != nil {
 		m.updateStatus(name, taskID, func(status *models.LxcRestoreStatus) {
 			status.Status = models.LxcBackupStatusFailed
@@ -106,7 +117,10 @@ func (m *LxcRestoreManager) runRestore(req models.CreateLxcRequest, taskID strin
 		status.Status = models.LxcBackupStatusCompleted
 		status.Stage = "completed"
 		status.Progress = 100
-		status.Message = "容器已从备份恢复完成"
+		status.Message = "容器创建完成"
+		if restored {
+			status.Message = "容器已从备份恢复完成"
+		}
 		status.ContainerCreated = true
 		status.Warnings = warnings
 		if len(warnings) > 0 {
@@ -141,6 +155,14 @@ func (m *LxcRestoreManager) ListRestores() []models.LxcRestoreStatus {
 		}
 	}
 	m.mu.RUnlock()
+	for _, status := range restores {
+		if status.Status == models.LxcBackupStatusRunning && status.Stage == "creating" {
+			if output, err := lxcStorageCommand(2*time.Second, "query", "/1.0/operations?recursion=1"); err == nil {
+				applyLxcImageDownloadProgress(restores, output)
+			}
+			break
+		}
+	}
 
 	for _, external := range activeImportProcessStatuses() {
 		if _, exists := activeNames[external.Name]; exists {
@@ -154,4 +176,39 @@ func (m *LxcRestoreManager) ListRestores() []models.LxcRestoreStatus {
 	})
 
 	return restores
+}
+
+var lxcDownloadPercent = regexp.MustCompile(`\b([0-9]{1,3})%`)
+
+func applyLxcImageDownloadProgress(tasks []models.LxcRestoreStatus, output []byte) {
+	var operations map[string][]struct {
+		Resources map[string][]string `json:"resources"`
+		Metadata  struct {
+			DownloadProgress string `json:"download_progress"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(output, &operations) != nil {
+		return
+	}
+	byInstance := make(map[string]string)
+	for _, operation := range operations["running"] {
+		instances := operation.Resources["instances"]
+		if len(instances) == 1 && operation.Metadata.DownloadProgress != "" {
+			if target, err := url.Parse(instances[0]); err == nil {
+				byInstance[target.Path] = operation.Metadata.DownloadProgress
+			}
+		}
+	}
+	for i := range tasks {
+		task := &tasks[i]
+		if task.Status != models.LxcBackupStatusRunning || task.Stage != "creating" {
+			continue
+		}
+		task.ImageDownload = byInstance["/1.0/instances/"+task.Name]
+		if match := lxcDownloadPercent.FindStringSubmatch(task.ImageDownload); len(match) == 2 {
+			if percent, err := strconv.Atoi(match[1]); err == nil && percent <= 100 {
+				task.ImageDownloadPct = &percent
+			}
+		}
+	}
 }
