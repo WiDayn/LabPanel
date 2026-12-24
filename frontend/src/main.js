@@ -20,6 +20,7 @@ const routes = [
   { path: '/overview', name: 'HostMonitor', component: () => import('./views/HostMonitor.vue'), meta: { requiresAuth: true } },
   { path: '/lxc-monitor', name: 'LxcMonitor', component: () => import('./views/LxcMonitor.vue'), meta: { requiresAuth: true } },
   { path: '/gpu-monitor', name: 'GpuMonitor', component: () => import('./views/GpuMonitor.vue'), meta: { requiresAuth: true } },
+  { path: '/experiments', component: () => import('./views/Experiments.vue'), meta: { requiresAuth: true } },
   { path: '/document', name: 'Document', component: Document, meta: { requiresAuth: true } },
   { path: '/settings', name: 'SystemSettings', component: SystemSettings, meta: { requiresAuth: true } },
 ]

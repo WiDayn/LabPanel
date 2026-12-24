@@ -215,9 +215,15 @@
                           </tr>
                         </thead>
                         <tbody>
-                          <tr v-for="process in processTable.rows" :key="`${process.pid}-${process.command}`" class="border-b last:border-b-0">
+                          <tr v-for="process in processTable.rows" :key="`${process.pid}-${process.command}`" :class="{ 'bg-blue-50': experimentLinks[process.pid]?.id === Number($route.query.run) }" class="border-b last:border-b-0">
                             <td class="whitespace-nowrap px-2 py-2 font-mono text-xs text-gray-700">{{ process.pid }}</td>
-                            <td class="truncate px-2 py-2 text-gray-900" :title="process.command || '-'">{{ process.command || '-' }}</td>
+                            <td class="truncate px-2 py-2 text-gray-900" :title="process.command || '-'">{{ process.command || '-' }}
+                      <RouterLink v-if="experimentLinks[process.pid]?.container === process.containerName && process.containerName"
+                        class="block truncate text-xs text-blue-700 hover:underline"
+                        :to="'/experiments?run=' + experimentLinks[process.pid].id">
+                        #{{ experimentLinks[process.pid].id }} {{ experimentLinks[process.pid].name }}
+                      </RouterLink>
+                    </td>
                             <td class="truncate px-2 py-2 text-gray-700" :title="process.user || '-'">{{ process.user || '-' }}</td>
                             <td class="px-2 py-2">
                               <div class="flex flex-wrap gap-1">
@@ -271,6 +277,8 @@
 </template>
 
 <script setup>
+import { useExperimentLinks } from '@/utils/experimentLinks'
+const experimentLinks = useExperimentLinks()
 import SortableHeader from '@/components/ui/SortableHeader.vue'
 import { useTableSort } from '@/utils/tableSort'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -321,7 +329,7 @@ const displayedProcesses = computed(() => {
   if (processViewMode.value === 'full') {
     return processes.value
   }
-  return processes.value.slice(0, PROCESS_PREVIEW_LIMIT)
+  return processes.value.filter((p,i) => i < PROCESS_PREVIEW_LIMIT || experimentLinks.value[p.pid])
 })
 const processSubtitle = computed(() => {
   const total = processes.value.length

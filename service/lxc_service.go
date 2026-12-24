@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path"
@@ -103,15 +104,28 @@ func (s *LxcService) ListContainers() ([]models.LxcContainer, error) {
 		if state, ok := raw["state"].(map[string]interface{}); ok {
 			if network, ok := state["network"].(map[string]interface{}); ok {
 				// 遍历所有网络接口
-				for _, iface := range network {
+				interfaces := make([]string, 0, len(network))
+				for name := range network {
+					interfaces = append(interfaces, name)
+				}
+				sort.Strings(interfaces)
+				for _, name := range interfaces {
+					iface := network[name]
 					if ifaceMap, ok := iface.(map[string]interface{}); ok {
 						if addresses, ok := ifaceMap["addresses"].([]interface{}); ok {
 							for _, addr := range addresses {
 								if addrMap, ok := addr.(map[string]interface{}); ok {
 									family := getString(addrMap, "family")
 									address := getString(addrMap, "address")
-									if family == "inet" && container.IPV4 == "" {
-										container.IPV4 = address
+									if family == "inet" {
+										ip := net.ParseIP(address)
+										if ip.To4() == nil || !ip.IsGlobalUnicast() {
+											continue
+										}
+										container.IPv4Addresses = append(container.IPv4Addresses, address)
+										if container.IPV4 == "" {
+											container.IPV4 = address
+										}
 									} else if family == "inet6" && container.IPV6 == "" {
 										container.IPV6 = address
 									}

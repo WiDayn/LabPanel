@@ -9,15 +9,16 @@ const (
 )
 
 type LxcContainer struct {
-	Name        string     `json:"name"`
-	State       string     `json:"state"`
-	IPV4        string     `json:"ipv4"`
-	IPV6        string     `json:"ipv6"`
-	Type        string     `json:"type"`
-	Arch        string     `json:"arch"`
-	Profiles    string     `json:"profiles"`
-	StoragePool string     `json:"storagePool"`
-	Groups      []LxcGroup `json:"groups"`
+	IPv4Addresses []string   `json:"-"`
+	Name          string     `json:"name"`
+	State         string     `json:"state"`
+	IPV4          string     `json:"ipv4"`
+	IPV6          string     `json:"ipv6"`
+	Type          string     `json:"type"`
+	Arch          string     `json:"arch"`
+	Profiles      string     `json:"profiles"`
+	StoragePool   string     `json:"storagePool"`
+	Groups        []LxcGroup `json:"groups"`
 }
 
 type LxcListResponse struct {

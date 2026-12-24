@@ -56,6 +56,9 @@ func main() {
 	if err := service.InitMetricsStore(cfg.MetricsDBPath, cfg.MetricsRetentionDays); err != nil {
 		log.Fatalf("初始化监控数据存储失败: %v", err)
 	}
+	if err := service.InitExperiments(); err != nil {
+		log.Fatal(err)
+	}
 	service.StartMetricsCleanup()
 	service.GetLxcMetricsService().Start()
 	service.GetGPUMonitorService().Start()
@@ -98,6 +101,7 @@ func main() {
 		// 需要鉴权的路由
 		auth := api.Group("")
 		auth.Use(middleware.AuthMiddleware())
+		handlers.ExperimentRoutes(api, auth, listener.Addr())
 		{
 			auth.GET("/check", handlers.GetEnvironmentCheck)
 			auth.GET("/app-config", handlers.GetAppConfig)

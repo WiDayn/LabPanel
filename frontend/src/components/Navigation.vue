@@ -69,6 +69,17 @@
           显卡监控
         </router-link>
         <router-link
+          to="/experiments"
+          class="border-b-2 py-4 px-1 text-sm font-medium transition-colors"
+          :class="[
+            $route.path === '/experiments'
+              ? 'border-blue-500 text-blue-600'
+              : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+          ]"
+        >
+          实验看板
+        </router-link>
+        <router-link
           to="/document"
           class="border-b-2 py-4 px-1 text-sm font-medium transition-colors"
           :class="[

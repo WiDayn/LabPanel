@@ -40,5 +40,5 @@ Built with Go, Vue 3, and Apache ECharts. See the [documentation index](docs/REA
 
 - [ ] Show a progress bar for version updates.
 - [ ] Add a plugin system for custom integrations such as IPMI.
-- [ ] Allow experiment dashboards to register from inside containers.
+- [x] Register experiments from LXD containers, report stage progress, and link runs to GPU and process monitoring.
 - [ ] Disk usage monitoring and storage pool management.

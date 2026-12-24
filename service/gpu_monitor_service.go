@@ -415,6 +415,7 @@ func queryGPUProcesses(ctx context.Context) ([]models.GPUProcess, error) {
 			groups = []models.LxcGroup{}
 		}
 		processes = append(processes, models.GPUProcess{
+			Identity:      processIdentity(pid),
 			GPUUUID:       fields[0],
 			PID:           pid,
 			User:          processUser(pid),

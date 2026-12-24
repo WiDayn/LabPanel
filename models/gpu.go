@@ -3,6 +3,7 @@ package models
 import "time"
 
 type GPUProcess struct {
+	Identity      string     `json:"-"`
 	GPUUUID       string     `json:"gpuUuid"`
 	PID           int        `json:"pid"`
 	User          string     `json:"user"`
