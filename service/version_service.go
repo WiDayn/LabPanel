@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const defaultAppVersion = "1.3.1"
+const defaultAppVersion = "1.3.2"
 
 var (
 	AppVersion    = defaultAppVersion

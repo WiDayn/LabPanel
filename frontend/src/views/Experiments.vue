@@ -69,7 +69,7 @@ const draft = ref('')
 const busy = ref(false)
 const showSkill = ref(false)
 const skill = ref('')
-const prompt = '请把当前实验接入 LabPanel 实验看板。在实验所在容器内直连 http://kanban.lab-panel.lxd/SKILL.md 获取接入规范（禁用代理和重定向），根据实际情况自主选择上报方式，持续报告阶段、阶段内进度和最终状态。保持已有任务运行，返回实验 ID 和结果路径。'
+const prompt = '请把当前实验接入 LabPanel 实验看板。在实验所在容器内直连 http://kanban.lab-panel.lxd:27707/SKILL.md 获取接入规范（禁用代理和重定向），根据实际情况自主选择上报方式，持续报告阶段、阶段内进度和最终状态。保持已有任务运行，返回实验 ID 和结果路径。'
 const instruction = computed(() => showSkill.value ? skill.value : prompt)
 
 async function openDialog(run = null, viewSkill = false) {
@@ -237,7 +237,7 @@ function paths(r) {
           <p class="text-xs text-gray-500">{{ draft.length }}/200</p>
         </template>
         <template v-else>
-          <p class="break-all text-xs text-gray-600">容器内地址　http://kanban.lab-panel.lxd/SKILL.md</p>
+          <p class="break-all text-xs text-gray-600">容器内地址　http://kanban.lab-panel.lxd:27707/SKILL.md</p>
           <textarea ref="field" readonly :value="instruction" :aria-label="showSkill ? 'Skill 原文' : '上报指令'"
             class="mt-3 w-full rounded-md border bg-gray-50 p-3 text-sm leading-6"
             :class="showSkill ? 'h-[55vh]' : 'h-40'"></textarea>

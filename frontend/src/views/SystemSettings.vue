@@ -34,7 +34,7 @@
             允许本机 LXD 容器上报
           </label>
         </div>
-        <p class="text-sm text-gray-600">容器内直接访问 http://kanban.lab-panel.lxd 。同一容器内的用户共享实验读写权限。关闭后将暂停接收上报。</p>
+        <p class="text-sm text-gray-600">启用时会自动补充网桥 DNS 记录。容器内直接访问 http://kanban.lab-panel.lxd:27707 。同一容器内的用户共享实验读写权限。关闭后将暂停接收上报。</p>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <p class="text-sm text-gray-700" role="status">
             <span v-if="reportBusy">正在检查…</span>

@@ -35,11 +35,11 @@
 
 ## LXD 实验上报
 
-1.3.1 起，实验进程通过 `http://kanban.lab-panel.lxd` 直连宿主机。新安装默认关闭上报。在启用之前，请先让旧版任务完成最后一次上报。升级保留面板中的历史记录，移除旧的票据和上报接口。
+1.3.2 起，容器使用固定入口 `http://kanban.lab-panel.lxd:27707`。运行中的 1.3.1 上报脚本需要将原地址改为新端口，或在实验结束后升级。升级保留历史数据和上报开关。新安装默认关闭，之前因 80 端口冲突而启用失败的主机，升级后需要在系统设置中开启一次。
 
-1. 确认宿主机使用 LXD 管理的 `lxdbr0`，网桥 IPv4 的 TCP 80 端口可用，LabPanel 可以监听该端口、查询 LXD 和读取容器对应的宿主机 `/proc` 信息。
-2. 用 `lxc network get lxdbr0 raw.dnsmasq` 检查现有配置。通过 `lxc network edit lxdbr0` 在 `config.raw.dnsmasq` 中保留原有设置，增加一行 `interface-name=kanban.lab-panel.lxd,lxdbr0/4`。容器应使用此网桥提供的 DNS。
-3. 在“系统设置 → 实验上报”中允许本机 LXD 容器上报，点击“检查连通性”。在容器内执行 `curl --noproxy '*' -fsS http://kanban.lab-panel.lxd/health` 确认应用实际可达。
+1. 确认宿主机使用 LXD 管理的 `lxdbr0`，网桥 IPv4 的 TCP 27707 端口可用，LabPanel 可以访问本机 LXD 套接字和容器对应的宿主机 `/proc` 信息。
+2. 启用时，若域名未解析，LabPanel 会在网桥 `raw.dnsmasq` 中追加 `interface-name=kanban.lab-panel.lxd,lxdbr0/4`，保留已有代理和其他配置。关闭时保留该 DNS 记录。若同名记录冲突，请用 `lxc network edit lxdbr0` 检查。容器应使用该网桥的 DNS。
+3. 在“系统设置 → 实验上报”中允许本机 LXD 容器上报，点击“检查连通性”。在容器内执行 `curl --noproxy '*' -fsS http://kanban.lab-panel.lxd:27707/health` 确认应用实际可达。
 4. 在“实验看板”中复制 Prompt 给容器内的 Agent，或直接阅读 [SKILL.md](../handlers/labpanel/SKILL.md)。多个作业可以重复使用同一段 Prompt。
 
 注册时由宿主机核对来源地址、容器网络命名空间中的 TCP 连接及计算进程归属。上报和查询权限以 LXD 实例 UUID 为界，同一容器的用户共享新登记实验的读写权限。旧记录只在管理员面板中显示。关闭上报会停止网桥监听，已保存的数据仍可在面板查看。
