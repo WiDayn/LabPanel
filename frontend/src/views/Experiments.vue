@@ -66,30 +66,31 @@ const field = ref(null)
 const message = ref('')
 const editing = ref(null)
 const draft = ref('')
-const ticket = ref(null)
 const busy = ref(false)
-const deadline = computed(() => ticket.value ? new Date(ticket.value.expires * 1000).toLocaleString('zh-CN', {timeZone:'Asia/Shanghai', hour12:false}) : '')
-const instruction = computed(() => {
-  if (!ticket.value) return ''
-  return [
-    '请把当前实验接入 LabPanel。先检查运行环境、进程和可用日志，自主选择合适的上报方式，例如训练回调、日志跟踪、批量任务计数或自定义采集。不要重启已有任务。由实验所在环境直接上报，母机自动识别容器。source 填写实际方式。',
-    '从以下地址选择本机可达的母机网桥地址，使用 POST，禁用代理与重定向。' + ticket.value.endpoints.join('、'),
-    'Content-Type: application/json\nAuthorization: Bearer ' + ticket.value.token,
-    '首次注册截止北京时间 ' + deadline.value + '。请原样读取上方 Authorization 行，保留大小写、连字符和下划线。凭据首次成功后绑定这一次运行，后续更新沿用。用环境变量或标准输入传递，勿写入代码、日志或回复。',
-    '作业名按 项目-任务-变体 命名，每段只用小写英文字母或数字。以下是首报格式，全部替换为实际值。localPid 必须是目标容器内实际作业进程 PID，读取日志时也要填被跟踪的实际进程。工作目录、输出目录和日志填容器内绝对路径，未知的可选路径留空。备注简述目的和参数。',
-    JSON.stringify({name:'geoair-train-baseline',localPid:123,cwd:'/workspace/GeoAir',output:'/workspace/GeoAir/results',log:'/workspace/GeoAir/run.log',note:'基线组，种子 42',source:'训练脚本回调',stages:['准备数据','训练','验证','导出'],seq:1,step:1,value:0,total:1,unit:'批',state:'运行中'}),
-    '先列出阶段。切换阶段立即上报，如 Step 2/4 训练。阶段内计数单独填写，如 36/80 epoch，未知总量填 0。后续向原地址发送完整进度快照，例如',
-    JSON.stringify({seq:2,step:2,value:36,total:80,unit:'epoch',state:'运行中'}),
-    'seq 每次递增，重试同一请求保持原值。每 5–30 秒更新或心跳，超过 90 秒显示中断。结束时再发送一次，state 填已完成、失败或已取消。上报失败不要中断训练。返回首报响应的 id、阶段、结果路径。'
-  ].join('\n\n')
-})
-async function openDialog(run = null) {
+const showSkill = ref(false)
+const skill = ref('')
+const prompt = '请把当前实验接入 LabPanel 实验看板。在实验所在容器内直连 http://kanban.lab-panel.lxd/SKILL.md 获取接入规范（禁用代理和重定向），根据实际情况自主选择上报方式，持续报告阶段、阶段内进度和最终状态。保持已有任务运行，返回实验 ID 和结果路径。'
+const instruction = computed(() => showSkill.value ? skill.value : prompt)
+
+async function openDialog(run = null, viewSkill = false) {
   editing.value = run
   draft.value = run?.note || ''
-  ticket.value = null
+  showSkill.value = viewSkill
   message.value = ''
   dialog.value.showModal()
-  if (!run) await submit()
+  if (run) return
+  if (!viewSkill) {
+    await submit()
+    return
+  }
+  busy.value = true
+  try {
+    skill.value = (await api.get('/experiments/skill')).data
+  } catch {
+    message.value = '无法读取 Skill，请重新打开'
+  } finally {
+    busy.value = false
+  }
 }
 async function submit() {
   if (busy.value) return
@@ -102,14 +103,9 @@ async function submit() {
       await refresh()
       return
     }
-    if (!ticket.value || ticket.value.expires * 1000 <= Date.now()) {
-      const response = await api.post('/experiments/ticket')
-      if (!dialog.value.open || editing.value) return
-      ticket.value = response.data
-    }
     try {
       await navigator.clipboard.writeText(instruction.value)
-      message.value = '已复制，15 分钟内首次注册'
+      message.value = showSkill.value ? '已复制 Skill' : '已复制，可重复使用'
     } catch {
       field.value.focus()
       field.value.select()
@@ -135,7 +131,10 @@ function paths(r) {
           <h2 class="text-xl font-semibold text-gray-900">实验看板</h2>
           <p class="mt-1 text-xs text-gray-600">{{ error || (loaded ? "每 3 秒刷新 · 时间为最近上报时间" : "正在加载…") }}</p>
         </div>
-        <Button size="sm" variant="outline" @click="openDialog()">复制给 Agent</Button>
+        <div class="flex flex-wrap justify-end gap-2">
+          <Button size="sm" variant="outline" :disabled="busy" @click="openDialog(null, true)">查看 Skill</Button>
+          <Button size="sm" :disabled="busy" @click="openDialog()">复制 Prompt</Button>
+        </div>
       </div>
       <section class="overflow-hidden rounded-lg border border-gray-200 bg-white">
         <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-4 sm:px-5">
@@ -230,24 +229,24 @@ function paths(r) {
         </div>
         <p v-if="loaded && !visible.length" class="p-8 text-center text-sm text-gray-500">{{ runs.length ? "没有匹配的实验" : "等待容器注册实验" }}</p>
       </section>
-      <dialog ref="dialog" @close="ticket=null" class="w-[min(34rem,92vw)] rounded-lg border p-5 shadow-lg backdrop:bg-black/30">
-        <h3 class="mb-4 font-semibold">{{ editing ? '编辑备注 · ' + editing.name : '复制给 Agent' }}</h3>
+      <dialog ref="dialog" class="w-[min(34rem,92vw)] rounded-lg border p-5 shadow-lg backdrop:bg-black/30">
+        <h3 class="mb-4 font-semibold">{{ editing ? '编辑备注 · ' + editing.name : showSkill ? 'SKILL.md' : '复制给 Agent' }}</h3>
         <template v-if="editing">
           <textarea v-model="draft" aria-label="备注" maxlength="200" placeholder="实验目的、参数变更或需要关注的问题"
             class="h-28 w-full rounded-md border p-3 text-sm"></textarea>
           <p class="text-xs text-gray-500">{{ draft.length }}/200</p>
         </template>
         <template v-else>
-          <p class="mt-3 text-sm text-gray-600">Agent 自主选择上报方式。首次注册后，凭据仅绑定本次实验。<span v-if="ticket" class="block">首次注册截止 {{ deadline }}（北京时间）</span></p>
-          <p v-if="busy && !ticket" class="mt-3 text-sm">正在获取母机地址…</p>
-          <textarea v-show="ticket" ref="field" readonly :value="instruction" aria-label="上报指令"
-            class="mt-4 h-72 w-full rounded-md border bg-gray-50 p-3 text-sm leading-6"></textarea>
+          <p class="break-all text-xs text-gray-600">容器内地址　http://kanban.lab-panel.lxd/SKILL.md</p>
+          <textarea ref="field" readonly :value="instruction" :aria-label="showSkill ? 'Skill 原文' : '上报指令'"
+            class="mt-3 w-full rounded-md border bg-gray-50 p-3 text-sm leading-6"
+            :class="showSkill ? 'h-[55vh]' : 'h-40'"></textarea>
         </template>
         <div class="mt-4 flex items-center justify-end gap-2">
           <span role="status" class="mr-auto text-xs text-gray-600">{{ message }}</span>
-          <Button size="sm" variant="ghost" @click="dialog.close()">取消</Button>
+          <Button size="sm" variant="ghost" @click="dialog.close()">{{ editing ? '取消' : '关闭' }}</Button>
 
-          <Button size="sm" :disabled="busy" @click="submit">{{ editing ? '保存备注' : '复制指令' }}</Button>
+          <Button size="sm" :disabled="busy || (!editing && !instruction)" @click="submit">{{ editing ? '保存备注' : showSkill ? '复制 Skill' : '复制 Prompt' }}</Button>
         </div>
       </dialog>
     </main>

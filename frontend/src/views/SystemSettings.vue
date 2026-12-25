@@ -25,6 +25,27 @@
         </form>
       </Card>
 
+      <Card class="space-y-3 p-6">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-lg font-semibold text-gray-900">实验上报</h2>
+          <label class="flex items-center gap-2 text-sm">
+            <input type="checkbox" :checked="reporting.enabled" :disabled="reportBusy || reporting.enabled == null"
+              @change="toggleReporting">
+            允许本机 LXD 容器上报
+          </label>
+        </div>
+        <p class="text-sm text-gray-600">容器内直接访问 http://kanban.lab-panel.lxd 。同一容器内的用户共享实验读写权限。关闭后将暂停接收上报。</p>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-sm text-gray-700" role="status">
+            <span v-if="reportBusy">正在检查…</span>
+            <span v-else-if="reportError || reporting.error" class="text-red-700">{{ reportError || reporting.error }}</span>
+            <span v-else-if="!reporting.enabled">已关闭</span>
+            <span v-else>网桥 DNS {{ reporting.dns ? '正常' : '异常' }} · HTTP {{ reporting.health ? '正常' : '异常' }}</span>
+          </p>
+          <Button variant="outline" size="sm" :disabled="reportBusy" @click="loadReporting()">检查连通性</Button>
+        </div>
+      </Card>
+
       <Card class="p-6">
         <div class="mb-5">
           <h2 class="text-lg font-semibold text-gray-900">管理员账号</h2>
@@ -333,7 +354,30 @@ const applyUpdate = async () => {
   }
 }
 
+const reporting = ref({})
+const reportBusy = ref(false)
+const reportError = ref('')
+function toggleReporting(event) {
+  event.target.checked = reporting.value.enabled
+  loadReporting(!reporting.value.enabled)
+}
+async function loadReporting(enabled) {
+  reportBusy.value = true
+  reportError.value = ''
+  try {
+    const response = enabled === undefined
+      ? await api.get('/experiments/reporting?check=1')
+      : await api.put('/experiments/reporting', { enabled })
+    reporting.value = response.data
+  } catch (err) {
+    reportError.value = err.response?.data?.error || '实验上报设置请求失败'
+  } finally {
+    reportBusy.value = false
+  }
+}
+
 onMounted(() => {
+  loadReporting()
   loadSettings().catch((err) => {
     accountMessageType.value = 'error'
     accountMessage.value = err.response?.data?.error || '加载系统设置失败'

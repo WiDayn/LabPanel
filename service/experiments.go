@@ -1,14 +1,10 @@
 package service
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"regexp"
 	"strconv"
@@ -44,119 +40,69 @@ type Progress struct {
 	Unit  string `json:"unit"`
 	State string `json:"state"`
 }
-type Target struct {
-	Container string `json:"container"`
-	Endpoint  string `json:"endpoint"`
-	ip        string
-}
 
-const RegistrationTTL = 15 * time.Minute
+type Reporter struct {
+	Container string
+	UUID      string
+	IP        string
+}
 
 var runMu sync.Mutex
 var jobName = regexp.MustCompile("^[a-z0-9]+-[a-z0-9]+-[a-z0-9]+$")
 var bootID, _ = os.ReadFile("/proc/sys/kernel/random/boot_id")
 var Denied = errors.New("来源地址未匹配，请从实验所在容器直连网桥并关闭代理")
-var UnknownTicket = errors.New("凭据不存在，请重新复制完整指令")
-var ExpiredTicket = errors.New("注册凭据已过期，请重新复制指令")
 var Invalid = errors.New("请核对名称、绝对路径、阶段、进度及容器内 PID")
 var Conflict = errors.New("进程已绑定、已退出或更新顺序错误")
 
 func InitExperiments() error {
-	_, err := GetMetricsStore().db.Exec(`CREATE TABLE IF NOT EXISTS experiments (
- id INTEGER PRIMARY KEY, credential TEXT UNIQUE NOT NULL, ip TEXT NOT NULL,
- identity TEXT NOT NULL, live INTEGER NOT NULL, payload BLOB NOT NULL);
- CREATE INDEX IF NOT EXISTS experiment_live ON experiments(live);
- CREATE TABLE IF NOT EXISTS experiment_tickets (
- credential TEXT PRIMARY KEY, expires INTEGER NOT NULL, containers BLOB NOT NULL);`)
-	return err
-}
-
-// Match the container's own network to a local interface and the bound listener.
-func Targets(listener net.Addr) ([]Target, error) {
-	items, err := NewLxcService().ListContainers()
-	if err != nil {
-		return nil, err
-	}
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil, err
-	}
-	tcp := listener.(*net.TCPAddr)
-	out := []Target{}
-	for _, item := range items {
-		for _, address := range item.IPv4Addresses {
-			ip := net.ParseIP(address)
-			if ip.To4() == nil || ip.IsLoopback() {
-				continue
-			}
-			for _, addr := range addrs {
-				network, ok := addr.(*net.IPNet)
-				if !ok || !network.Contains(ip) || network.IP.Equal(ip) {
-					continue
-				}
-				if !tcp.IP.IsUnspecified() && !tcp.IP.Equal(network.IP) {
-					continue
-				}
-				out = append(out, Target{Container: item.Name, ip: address, Endpoint: "http://" + net.JoinHostPort(network.IP.String(), strconv.Itoa(tcp.Port)) + "/api/experiments/report"})
-				break
-			}
-		}
-	}
-	return out, nil
-}
-func credentialKey(token string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
-}
-
-func Issue(targets []Target) (string, int64, error) {
-	containers := make(map[string]string)
-	for _, target := range targets {
-		if name, used := containers[target.ip]; used && name != target.Container {
-			return "", 0, Invalid
-		}
-		containers[target.ip] = target.Container
-	}
-	var secret [16]byte
-	if _, err := rand.Read(secret[:]); err != nil {
-		return "", 0, err
-	}
-	token := base64.RawURLEncoding.EncodeToString(secret[:])
 	db := GetMetricsStore().db
-	now := time.Now()
-	expires := now.Add(RegistrationTTL).Unix()
-	data, err := json.Marshal(containers)
+	tx, err := db.Begin()
 	if err != nil {
-		return "", 0, err
+		return err
 	}
-	// Keep recently expired tickets for actionable diagnostics.
-	if _, err = db.Exec("DELETE FROM experiment_tickets WHERE expires<?", now.Add(-24*time.Hour).Unix()); err != nil {
-		return "", 0, err
+	defer tx.Rollback()
+	var legacy int
+	if err = tx.QueryRow("SELECT count(*) FROM pragma_table_info('experiments') WHERE name='credential'").Scan(&legacy); err != nil {
+		return err
 	}
-	_, err = db.Exec("INSERT INTO experiment_tickets(credential,expires,containers) VALUES(?,?,?)", credentialKey(token), expires, data)
-	return token, expires, err
+	if legacy > 0 {
+		if _, err = tx.Exec("ALTER TABLE experiments RENAME TO experiments_v130"); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS experiments (
+ id INTEGER PRIMARY KEY, owner TEXT NOT NULL, ip TEXT NOT NULL,
+ identity TEXT NOT NULL, live INTEGER NOT NULL, payload BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS reporting_settings (
+ id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL);
+ INSERT OR IGNORE INTO reporting_settings VALUES(1,0);`); err != nil {
+		return err
+	}
+	if legacy > 0 {
+		// Historical runs stay visible to the panel. A reused address cannot claim them.
+		if _, err = tx.Exec(`INSERT INTO experiments(id,owner,ip,identity,live,payload)
+ SELECT id,'',ip,identity,live,payload FROM experiments_v130;
+ DROP TABLE experiments_v130;
+ DROP TABLE IF EXISTS experiment_tickets;`); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(`CREATE INDEX IF NOT EXISTS experiment_live ON experiments(live);
+ CREATE INDEX IF NOT EXISTS experiment_owner ON experiments(owner,id);`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func ticketContainer(db *sql.DB, key, ip string, now int64) (string, error) {
-	var expires int64
-	var data []byte
-	err := db.QueryRow("SELECT expires,containers FROM experiment_tickets WHERE credential=?", key).Scan(&expires, &data)
-	if err == sql.ErrNoRows {
-		return "", UnknownTicket
-	}
-	if err != nil {
-		return "", err
-	}
-	if now >= expires {
-		return "", ExpiredTicket
-	}
-	var containers map[string]string
-	if err = json.Unmarshal(data, &containers); err != nil {
-		return "", err
-	}
-	if containers[ip] == "" {
-		return "", Denied
-	}
-	return containers[ip], nil
+func ReportingEnabled() (bool, error) {
+	var enabled bool
+	err := GetMetricsStore().db.QueryRow("SELECT enabled FROM reporting_settings WHERE id=1").Scan(&enabled)
+	return enabled, err
+}
+
+func SetReporting(enabled bool) error {
+	_, err := GetMetricsStore().db.Exec("UPDATE reporting_settings SET enabled=? WHERE id=1", enabled)
+	return err
 }
 
 func processIdentity(pid int) string {
@@ -232,72 +178,85 @@ func (r *Experiment) resources() {
 		r.Memory = fmt.Sprintf("%d MiB", memory)
 	}
 }
-func Report(token, ip string, input Experiment) (int64, error) {
-	runMu.Lock()
-	defer runMu.Unlock()
-	db := GetMetricsStore().db
-	key := credentialKey(token)
-	var id int64
-	var identity, boundIP string
-	var data []byte
-	err := db.QueryRow("SELECT id,identity,payload,ip FROM experiments WHERE credential=?", key).Scan(&id, &identity, &data, &boundIP)
-	if err == nil && boundIP != ip {
+func RegisterExperiment(peer Reporter, input Experiment) (int64, error) {
+	if peer.UUID == "" || peer.Container == "" {
 		return 0, Denied
 	}
 	now := time.Now().Unix()
+	if input.ID != 0 || len(input.Source) > 128 {
+		return 0, Invalid
+	}
+	if input.Seq != 1 || input.State != "运行中" || !input.valid() || len(input.Stages) > 50 || len(input.Name) > 96 || !jobName.MatchString(input.Name) || input.LocalPID <= 0 || !strings.HasPrefix(input.Cwd, "/") || len([]rune(input.Note)) > 200 {
+		return 0, Invalid
+	}
+	for _, path := range []string{input.Output, input.Log} {
+		if path != "" && !strings.HasPrefix(path, "/") {
+			return 0, Invalid
+		}
+	}
+	for _, stage := range input.Stages {
+		if strings.TrimSpace(stage) == "" || len(stage) > 120 {
+			return 0, Invalid
+		}
+	}
+	input.Container = peer.Container
+	input.ID = 0
+	input.GPU = "—"
+	input.Memory = ""
+	input.Started = now
+	input.Updated = now
+	identity := resolveExperiment(&input)
+	if identity == "" {
+		return 0, Invalid
+	}
+
+	runMu.Lock()
+	defer runMu.Unlock()
+	if identity != processIdentity(input.PID) {
+		return 0, Conflict
+	}
+	db := GetMetricsStore().db
+	var id int64
+	var owner string
+	var data []byte
+	err := db.QueryRow("SELECT id,owner,payload FROM experiments WHERE live=1 AND identity=?", identity).Scan(&id, &owner, &data)
+	if err == nil {
+		var prior Experiment
+		if err = json.Unmarshal(data, &prior); err != nil {
+			return 0, err
+		}
+		if owner == peer.UUID && prior.Name == input.Name && prior.Cwd == input.Cwd && prior.LocalPID == input.LocalPID {
+			return id, nil
+		}
+		return 0, Conflict
+	}
+	if err != sql.ErrNoRows {
+		return 0, err
+	}
+	input.resources()
+	data, err = json.Marshal(input)
+	if err != nil {
+		return 0, err
+	}
+	res, err := db.Exec("INSERT INTO experiments(owner,ip,identity,live,payload) VALUES(?,?,?,1,?)", peer.UUID, peer.IP, identity, data)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func UpdateExperiment(peer Reporter, id int64, progress Progress) (int64, error) {
+	if peer.UUID == "" {
+		return 0, Denied
+	}
+	runMu.Lock()
+	defer runMu.Unlock()
+	db := GetMetricsStore().db
+	var identity string
+	var data []byte
+	err := db.QueryRow("SELECT identity,payload FROM experiments WHERE id=? AND owner=?", id, peer.UUID).Scan(&identity, &data)
 	if err == sql.ErrNoRows {
-		container, err := ticketContainer(db, key, ip, now)
-		if err != nil {
-			return 0, err
-		}
-		if input.Seq != 1 || input.State != "运行中" || !input.valid() || len(input.Stages) > 50 || len(input.Name) > 96 || !jobName.MatchString(input.Name) || input.LocalPID <= 0 || !strings.HasPrefix(input.Cwd, "/") || len([]rune(input.Note)) > 200 {
-			return 0, Invalid
-		}
-		for _, path := range []string{input.Output, input.Log} {
-			if path != "" && !strings.HasPrefix(path, "/") {
-				return 0, Invalid
-			}
-		}
-		for _, stage := range input.Stages {
-			if strings.TrimSpace(stage) == "" || len(stage) > 120 {
-				return 0, Invalid
-			}
-		}
-		input.Container = container
-		input.ID = 0
-		input.GPU = "—"
-		input.Memory = ""
-		input.Started = now
-		input.Updated = now
-		identity = resolveExperiment(&input)
-		if identity == "" {
-			return 0, Invalid
-		}
-		var count int
-		if err = db.QueryRow("SELECT COUNT(*) FROM experiments WHERE live=1 AND identity=?", identity).Scan(&count); err != nil {
-			return 0, err
-		}
-		if count > 0 {
-			return 0, Conflict
-		}
-		input.resources()
-		data, _ = json.Marshal(input)
-		tx, err := db.Begin()
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if _, err = tx.Exec("DELETE FROM experiment_tickets WHERE credential=?", key); err != nil {
-			return 0, err
-		}
-		res, err := tx.Exec("INSERT INTO experiments(credential,ip,identity,live,payload) VALUES(?,?,?,1,?)", key, ip, identity, data)
-		if err != nil {
-			return 0, err
-		}
-		if err = tx.Commit(); err != nil {
-			return 0, err
-		}
-		return res.LastInsertId()
+		return 0, Denied
 	}
 	if err != nil {
 		return 0, err
@@ -306,20 +265,20 @@ func Report(token, ip string, input Experiment) (int64, error) {
 	if err = json.Unmarshal(data, &r); err != nil {
 		return 0, err
 	}
-	if input.Progress == r.Progress {
+	if progress == r.Progress {
 		return id, nil
 	}
-	if r.State != "运行中" || input.Seq <= r.Seq || input.Step < r.Step || input.Step == r.Step && input.Value < r.Value {
+	if r.State != "运行中" || progress.Seq <= r.Seq || progress.Step < r.Step || progress.Step == r.Step && progress.Value < r.Value {
 		return 0, Conflict
 	}
-	if input.State == "运行中" && identity != processIdentity(r.PID) {
+	if progress.State == "运行中" && identity != processIdentity(r.PID) {
 		return 0, Conflict
 	}
-	r.Progress = input.Progress
+	r.Progress = progress
 	if !r.valid() {
 		return 0, Invalid
 	}
-	r.Updated = now
+	r.Updated = time.Now().Unix()
 	if identity == processIdentity(r.PID) {
 		r.resources()
 	}
@@ -345,11 +304,31 @@ func SaveNote(id string, note string) error {
 	return err
 }
 func Experiments(activeOnly bool) ([]Experiment, error) {
+	return listExperiments(activeOnly, "", 0)
+}
+
+func ContainerExperiments(peer Reporter, id int64) ([]Experiment, error) {
+	if peer.UUID == "" {
+		return nil, Denied
+	}
+	return listExperiments(false, peer.UUID, id)
+}
+
+func listExperiments(activeOnly bool, owner string, id int64) ([]Experiment, error) {
 	query := "SELECT id,identity,payload FROM experiments "
+	var args []any
+	if owner != "" {
+		query += "WHERE owner=? "
+		args = append(args, owner)
+		if id != 0 {
+			query += "AND id=? "
+			args = append(args, id)
+		}
+	}
 	if activeOnly {
 		query += "WHERE live=1 "
 	}
-	rows, err := GetMetricsStore().db.Query(query + "ORDER BY id DESC")
+	rows, err := GetMetricsStore().db.Query(query+"ORDER BY id DESC", args...)
 	if err != nil {
 		return nil, err
 	}

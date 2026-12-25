@@ -64,6 +64,8 @@ func main() {
 	service.GetGPUMonitorService().Start()
 	service.GetHostMetricsService().Start()
 
+	gateway := handlers.NewGateway()
+	defer gateway.Close()
 	r := gin.Default()
 
 	// CORS 中间件
@@ -101,7 +103,7 @@ func main() {
 		// 需要鉴权的路由
 		auth := api.Group("")
 		auth.Use(middleware.AuthMiddleware())
-		handlers.ExperimentRoutes(api, auth, listener.Addr())
+		handlers.ExperimentRoutes(auth, gateway)
 		{
 			auth.GET("/check", handlers.GetEnvironmentCheck)
 			auth.GET("/app-config", handlers.GetAppConfig)

@@ -32,3 +32,14 @@
 ## 持久化数据
 
 备份部署时，应覆盖 `.env`、SQLite 数据库、LXD 分组数据、容器备份、运维文档及上传目录。使用 FRP 时也备份现用的 `frpc.toml`。不要把这些文件和真实凭据提交进仓库。
+
+## LXD 实验上报
+
+1.3.1 起，实验进程通过 `http://kanban.lab-panel.lxd` 直连宿主机。新安装默认关闭上报。在启用之前，请先让旧版任务完成最后一次上报。升级保留面板中的历史记录，移除旧的票据和上报接口。
+
+1. 确认宿主机使用 LXD 管理的 `lxdbr0`，网桥 IPv4 的 TCP 80 端口可用，LabPanel 可以监听该端口、查询 LXD 和读取容器对应的宿主机 `/proc` 信息。
+2. 用 `lxc network get lxdbr0 raw.dnsmasq` 检查现有配置。通过 `lxc network edit lxdbr0` 在 `config.raw.dnsmasq` 中保留原有设置，增加一行 `interface-name=kanban.lab-panel.lxd,lxdbr0/4`。容器应使用此网桥提供的 DNS。
+3. 在“系统设置 → 实验上报”中允许本机 LXD 容器上报，点击“检查连通性”。在容器内执行 `curl --noproxy '*' -fsS http://kanban.lab-panel.lxd/health` 确认应用实际可达。
+4. 在“实验看板”中复制 Prompt 给容器内的 Agent，或直接阅读 [SKILL.md](../handlers/labpanel/SKILL.md)。多个作业可以重复使用同一段 Prompt。
+
+注册时由宿主机核对来源地址、容器网络命名空间中的 TCP 连接及计算进程归属。上报和查询权限以 LXD 实例 UUID 为界，同一容器的用户共享新登记实验的读写权限。旧记录只在管理员面板中显示。关闭上报会停止网桥监听，已保存的数据仍可在面板查看。
