@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,17 +12,22 @@ func TestReportingEndpoint(t *testing.T) {
 	router := (&Gateway{}).routes()
 	for _, path := range []string{"/", "/health", "/SKILL.md"} {
 		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest("GET", "http://kanban.lab-panel.lxd:27707"+path, nil))
+		router.ServeHTTP(response, httptest.NewRequest("GET", "http://kanban.lab-panel.lxd"+path, nil))
 		if response.Code != http.StatusOK {
 			t.Fatalf("%s: %d", path, response.Code)
 		}
-		if path != "/health" && !strings.Contains(response.Body.String(), "http://"+reportingAuthority+"/SKILL.md") && !strings.Contains(response.Body.String(), "http://"+reportingAuthority+"/health") {
-			t.Errorf("%s missing current URL", path)
+		if path == "/health" {
+			continue
+		}
+		if !bytes.Equal(response.Body.Bytes(), skill) || !strings.Contains(response.Body.String(), "http://"+reportingHost+"/health") || strings.Contains(response.Body.String(), ":27707") {
+			t.Errorf("%s missing direct access to Skill", path)
 		}
 	}
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest("GET", "http://kanban.lab-panel.lxd:80/health", nil))
-	if response.Code != http.StatusForbidden {
-		t.Fatal("unexpected port accepted")
+	for _, host := range []string{"other.lxd", reportingHost + ":27707"} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest("GET", "http://"+host+"/health", nil))
+		if response.Code != http.StatusForbidden {
+			t.Fatal("unexpected host accepted")
+		}
 	}
 }

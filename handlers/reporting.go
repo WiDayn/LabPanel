@@ -18,19 +18,16 @@ import (
 //go:embed labpanel/SKILL.md
 var skill []byte
 
-const (
-	reportingHost      = "kanban.lab-panel.lxd"
-	reportingPort      = "27707"
-	reportingAuthority = reportingHost + ":" + reportingPort
-)
+const reportingHost = "kanban.lab-panel.lxd"
 
 type Gateway struct {
-	mu      sync.Mutex
-	enabled bool
-	server  *http.Server
-	problem string
-	stop    chan struct{}
-	peers   service.ReporterLookup
+	mu         sync.Mutex
+	enabled    bool
+	server     *http.Server
+	problem    string
+	resolverIP string
+	stop       chan struct{}
+	peers      service.ReporterLookup
 }
 
 func NewGateway() *Gateway {
@@ -56,23 +53,6 @@ func NewGateway() *Gateway {
 	return g
 }
 
-func bridgeAddress() (string, error) {
-	iface, err := net.InterfaceByName(service.ReportingBridge)
-	if err != nil {
-		return "", err
-	}
-	addrs, err := iface.Addrs()
-	if err != nil {
-		return "", err
-	}
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsGlobalUnicast() {
-			return net.JoinHostPort(n.IP.String(), reportingPort), nil
-		}
-	}
-	return "", errors.New("lxdbr0 缺少 IPv4 地址")
-}
-
 func (g *Gateway) reconcile() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -90,42 +70,20 @@ func bridgeDNS(ctx context.Context, host string) ([]net.IP, error) {
 	return resolver.LookupIP(ctx, "ip4", reportingHost+".")
 }
 
-func ensureReportingDNS(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	ips, err := bridgeDNS(ctx, host)
-	cancel()
-	if err == nil && len(ips) > 0 {
-		if len(ips) == 1 && ips[0].String() == host {
+func (g *Gateway) listen() error {
+	if g.server != nil {
+		ip, _, _ := net.SplitHostPort(g.server.Addr)
+		if service.ReportingAddressPresent(ip) {
 			return nil
 		}
-		return errors.New("kanban.lab-panel.lxd 已解析到其他地址，请检查网桥 DNS")
-	}
-	return service.EnsureBridgeRecord(reportingHost)
-}
-
-func (g *Gateway) listen() error {
-	addr, err := bridgeAddress()
-	if g.server != nil && g.server.Addr != addr {
 		g.shutdown()
 	}
+	listener, resolverIP, err := service.ListenReporting(reportingHost)
 	if err != nil {
 		return err
 	}
-	if g.server != nil {
-		return nil
-	}
-	listener, err := net.Listen("tcp4", addr)
-	if err != nil {
-		return err
-	}
-	if err := ensureReportingDNS(addr); err != nil {
-		listener.Close()
-		return err
-	}
+	addr := listener.Addr().String()
+	g.resolverIP = resolverIP
 	server := &http.Server{Addr: addr, Handler: g.routes(), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 	g.server = server
 	g.problem = ""
@@ -185,20 +143,21 @@ func (g *Gateway) set(enabled bool) error {
 
 func (g *Gateway) status(check bool) gin.H {
 	g.mu.Lock()
-	result := gin.H{"enabled": g.enabled, "listening": g.server != nil, "error": g.problem, "host": reportingAuthority}
+	result := gin.H{"enabled": g.enabled, "listening": g.server != nil, "error": g.problem, "host": reportingHost}
 	if !check || g.server == nil {
 		g.mu.Unlock()
 		return result
 	}
 	addr := g.server.Addr
+	resolverIP := g.resolverIP
 	g.mu.Unlock()
 	host, _, _ := net.SplitHostPort(addr)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	ips, err := bridgeDNS(ctx, host)
+	ips, err := bridgeDNS(ctx, resolverIP)
 	result["dns"] = err == nil && len(ips) == 1 && ips[0].String() == host
 	req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+addr+"/health", nil)
-	req.Host = reportingAuthority
+	req.Host = reportingHost
 	transport := &http.Transport{DisableKeepAlives: true}
 	response, err := transport.RoundTrip(req)
 	result["health"] = err == nil && response.StatusCode == 200
@@ -211,15 +170,14 @@ func (g *Gateway) status(check bool) gin.H {
 func (g *Gateway) routes() http.Handler {
 	r := gin.New()
 	r.Use(gin.Recovery(), func(c *gin.Context) {
-		if (c.Request.Host != reportingHost && c.Request.Host != reportingAuthority) || c.GetHeader("Origin") != "" {
+		if (c.Request.Host != reportingHost && c.Request.Host != reportingHost+":80") || c.GetHeader("Origin") != "" {
 			c.AbortWithStatus(403)
 		}
 	})
 	r.GET("/health", func(c *gin.Context) { c.JSON(200, gin.H{"service": "labpanel", "api": "v1"}) })
-	r.GET("/", func(c *gin.Context) {
-		c.String(200, "LabPanel 实验上报 · http://%s/SKILL.md\n", reportingAuthority)
-	})
-	r.GET("/SKILL.md", func(c *gin.Context) { c.Data(200, "text/markdown; charset=utf-8", skill) })
+	serveSkill := func(c *gin.Context) { c.Data(200, "text/markdown; charset=utf-8", skill) }
+	r.GET("/", serveSkill)
+	r.GET("/SKILL.md", serveSkill)
 	api := r.Group("/api/v1")
 	api.Use(func(c *gin.Context) {
 		local, _ := c.Request.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)

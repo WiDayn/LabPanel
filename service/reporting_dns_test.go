@@ -1,52 +1,56 @@
 package service
 
 import (
-	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
+	"net/netip"
 	"testing"
 )
 
 func TestReportingBridgeDNS(t *testing.T) {
 	const proxy = "host-record=mass-traffic.lxd,10.94.154.1"
 	const host = "kanban.lab-panel.lxd"
-	const rule = "interface-name=" + host + ",lxdbr0/4"
+	const ip = "10.94.154.2"
+	const oldRule = "interface-name=" + host + ",lxdbr0/4"
+	const rule = "host-record=" + host + "," + ip
 	for _, tc := range []struct {
-		name, existing, want string
-		conflict             bool
+		name, existing, previous, want string
+		conflict                       bool
 	}{
-		{"empty", "", rule, false},
-		{"preserve proxy", proxy, proxy + "\n" + rule, false},
-		{"already installed", proxy + "\n" + rule, "", false},
-		{"different mapping", "host-record=" + host + ",192.0.2.1", "", true},
+		{"empty", "", "", rule, false},
+		{"preserve proxy", proxy, "", proxy + "\n" + rule, false},
+		{"upgrade", proxy + "\n" + oldRule, "", proxy + "\n" + rule, false},
+		{"restart", proxy + "\n" + rule, ip, proxy + "\n" + rule, false},
+		{"unmanaged", "host-record=" + host + ",192.0.2.1", "", "", true},
+		{"duplicate", oldRule + "\n" + oldRule, "", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var written string
-			client := &http.Client{Transport: mountTestTransport(func(r *http.Request) (*http.Response, error) {
-				w := httptest.NewRecorder()
-				if r.URL.Path != "/1.0/networks/lxdbr0" {
-					t.Errorf("unexpected path %q", r.URL.Path)
-				}
-				if r.Method == http.MethodGet {
-					w.Header().Set("ETag", `"network-version"`)
-					json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"managed": true, "type": "bridge", "config": map[string]string{"raw.dnsmasq": tc.existing, "ipv4.nat": "true"}}})
-					return w.Result(), nil
-				}
-				if r.Method != http.MethodPatch || r.Header.Get("If-Match") != `"network-version"` {
-					t.Error("expected conditional PATCH")
-				}
-				var body map[string]map[string]string
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 1 || len(body["config"]) != 1 {
-					t.Error("patch must only change raw.dnsmasq")
-				}
-				written = body["config"]["raw.dnsmasq"]
-				w.Write([]byte("{}"))
-				return w.Result(), nil
-			})}
-			err := ensureNetworkRecord(context.Background(), client, host)
-			if (err != nil) != tc.conflict || written != tc.want {
-				t.Fatalf("written %q, err %v", written, err)
+			got, err := reportingRecord(tc.existing, host, tc.previous, ip)
+			if (err != nil) != tc.conflict || got != tc.want {
+				t.Fatalf("got %q, err %v", got, err)
+			}
+		})
+	}
+}
+
+func TestReportingReservation(t *testing.T) {
+	prefix := netip.MustParsePrefix("10.0.0.1/24")
+	used := map[string]bool{"10.0.0.2": true, "10.0.0.4": true, "10.0.0.5": true}
+	for _, tc := range []struct {
+		name, pool, previous, wantIP, wantPool string
+	}{
+		{"default", "", "", "10.0.0.3", "10.0.0.2-10.0.0.2,10.0.0.4-10.0.0.254"},
+		{"restart", "10.0.0.4-10.0.0.254", "10.0.0.3", "10.0.0.3", "10.0.0.4-10.0.0.254"},
+		{"multiple pools", "10.0.0.4-10.0.0.5,10.0.0.11-10.0.0.18", "", "10.0.0.11", "10.0.0.4-10.0.0.5,10.0.0.12-10.0.0.18"},
+		{"exhausted", "10.0.0.4-10.0.0.5", "", "", ""},
+		{"last DHCP address", "10.0.0.3-10.0.0.3", "", "", ""},
+		{"gateway", "", "10.0.0.1", "", ""},
+		{"occupied", "", "10.0.0.2", "", ""},
+		{"different subnet", "", "10.1.0.2", "", ""},
+		{"bad range", "10.0.0.254-10.0.0.255", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ip, pool, err := reserveIP(prefix, tc.pool, used, tc.previous)
+			if (err != nil) != (tc.wantIP == "") || ip != tc.wantIP || pool != tc.wantPool {
+				t.Fatalf("ip %q, pool %q, err %v", ip, pool, err)
 			}
 		})
 	}

@@ -5,7 +5,7 @@ description: 在 LXD 容器中把实验注册到 LabPanel，看板跟踪阶段�
 
 # LabPanel 实验上报
 
-在实验所在容器内直连 http://kanban.lab-panel.lxd:27707 ，禁用代理和重定向。无需登录或令牌。可先用 `curl --noproxy '*' -fsS http://kanban.lab-panel.lxd:27707/health` 检查连通性。写请求使用 POST 和 `Content-Type: application/json`，每次最多 16 KiB。
+在实验所在容器内直连 http://kanban.lab-panel.lxd ，禁用代理和重定向。无需登录或令牌。可先用 `curl --noproxy '*' -fsS http://kanban.lab-panel.lxd/health` 检查连通性。写请求使用 POST 和 `Content-Type: application/json`，每次最多 16 KiB。
 
 自己选择训练回调、读取已有日志或按子任务计数。保持已有作业运行。确保上报随任务持续运行，网络错误不得中断计算。只上报当前实验的元数据，避免提交密钥、原始日志和含凭据的命令行。
 
