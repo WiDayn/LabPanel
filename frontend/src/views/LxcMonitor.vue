@@ -13,10 +13,12 @@
             <section class="flex min-w-0 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm"
               :class="{ 'lg:absolute lg:inset-x-0 lg:top-0 lg:max-h-full': currentSummary }">
               <div class="flex shrink-0 items-center justify-between gap-3 px-4 py-3">
-                <div>
-                  <h2 class="text-base font-semibold">容器列表</h2>
-                  <p class="text-xs tabular-nums text-gray-600">{{ visibleContainers.length }} / {{ containers.length }} 个</p>
-                </div>
+                <h2 class="text-base font-semibold">
+                  容器列表
+                  <span class="ml-1 text-xs font-normal tabular-nums text-gray-500">
+                    <template v-if="selectedTags.size">{{ visibleContainers.length }} / </template>{{ containers.length }}
+                  </span>
+                </h2>
                 <button v-if="selectedTags.size" type="button" class="min-h-7 rounded-sm text-xs font-medium text-blue-700 hover:underline focus-visible:outline focus-visible:outline-blue-500" @click="selectedTags.clear()">清除筛选</button>
               </div>
               <div class="shrink-0 border-t border-gray-100 px-4 py-3">
@@ -69,11 +71,12 @@
           <div class="min-w-0">
             <section class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
               <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-                <div class="min-w-0">
-                  <h2 class="break-all text-base font-semibold">{{ currentSummary?.name || '未选择容器' }}</h2>
-                  <p v-if="currentSummary" class="mt-1 text-xs text-gray-600">
-                    {{ runtimeLabel(containerRuntime(currentSummary)) }} · {{ containerState(currentSummary) }} · {{ formatTime(currentSummary.updatedAt) }}
-                  </p>
+                <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600">
+                  <h2 class="break-all text-base font-semibold text-gray-900">{{ currentSummary?.name || '未选择容器' }}</h2>
+                  <template v-if="currentSummary">
+                    <span>{{ runtimeLabel(containerRuntime(currentSummary)) }} · {{ containerState(currentSummary) }}</span>
+                    <time class="tabular-nums">{{ formatTime(currentSummary.updatedAt) }}</time>
+                  </template>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                   <div v-if="currentSummary" class="flex rounded-md border border-gray-300 bg-white p-1">

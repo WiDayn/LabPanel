@@ -6,7 +6,7 @@
       <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h2 class="text-xl font-semibold text-gray-900">显卡监控</h2>
-          <span v-if="status.available" class="rounded border border-gray-200 bg-white px-1.5 py-0.5 font-mono text-xs text-gray-600">nvidia-smi</span>
+          <HintButton v-if="status.available" label="显卡数据来源" text="由宿主机 nvidia-smi 采集。" />
         </div>
         <Button variant="outline" size="sm" :disabled="loading" @click="loadGpuStatus">
           {{ loading ? '刷新中…' : '刷新' }}
@@ -189,6 +189,7 @@
 </template>
 
 <script setup>
+import HintButton from '@/components/ui/HintButton.vue'
 import { useExperimentLinks } from '@/utils/experimentLinks'
 const experimentLinks = useExperimentLinks()
 import SortableHeader from '@/components/ui/SortableHeader.vue'

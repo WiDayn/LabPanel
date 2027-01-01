@@ -172,10 +172,9 @@
 
         <section class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
           <div class="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 class="text-base font-semibold text-gray-900">进程监控</h2>
-              <div class="mt-1 text-xs text-gray-500">{{ processSubtitle }}</div>
-            </div>
+            <h2 class="text-base font-semibold text-gray-900">
+              进程监控 <span class="ml-1 text-xs font-normal tabular-nums text-gray-500">{{ processSubtitle }}</span>
+            </h2>
             <button
               type="button"
               class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded border border-gray-200 bg-white hover:bg-gray-50"
@@ -334,12 +333,10 @@ const displayedProcesses = computed(() => {
 const processSubtitle = computed(() => {
   const total = processes.value.length
   if (processViewMode.value === 'collapsed') {
-    return `共 ${total} 个`
+    return String(total)
   }
-  if (processViewMode.value === 'full') {
-    return `共 ${total} 个 · 已完全展开`
-  }
-  return `共 ${total} 个 · 显示前 ${Math.min(PROCESS_PREVIEW_LIMIT, total)} 条`
+  const shown = displayedProcesses.value.length
+  return shown === total ? String(total) : `${shown} / ${total}`
 })
 const processViewIconClass = computed(() => {
   if (processViewMode.value === 'collapsed') {
@@ -350,15 +347,11 @@ const processViewIconClass = computed(() => {
   }
   return 'rotate-90'
 })
-const processViewToggleLabel = computed(() => {
-  if (processViewMode.value === 'collapsed') {
-    return '进程监控：收起'
-  }
-  if (processViewMode.value === 'full') {
-    return '进程监控：完全展开'
-  }
-  return '进程监控：40 条'
-})
+const processViewToggleLabel = computed(() => ({
+  collapsed: '展开进程列表',
+  default: '显示全部进程',
+  full: '收起进程列表',
+})[processViewMode.value])
 const memoryPercent = computed(() => {
   const total = Number(summary.value.memoryTotalBytes || 0)
   if (!total) return 0

@@ -226,7 +226,7 @@
         <div class="space-y-4">
           <div>
             <label class="block text-sm font-medium mb-2">名称</label>
-            <Input v-model="currentProxy.name" placeholder="name" />
+            <Input v-model="currentProxy.name" />
           </div>
           <div>
             <label class="block text-sm font-medium mb-2">类型</label>
@@ -263,8 +263,8 @@
             <Input v-model.number="currentProxy.remotePort" type="number" placeholder="20022" />
           </div>
           <div>
-            <label class="block text-sm font-medium mb-2">备注</label>
-            <Input v-model="currentProxy.comment" placeholder="可选，用于记录此映射的说明" />
+            <label class="block text-sm font-medium mb-2">备注（可选）</label>
+            <Input v-model="currentProxy.comment" />
           </div>
           <p v-if="error" role="alert" class="break-words text-sm text-red-700">{{ error }}</p>
           <div class="flex gap-2 justify-end">
@@ -280,6 +280,7 @@
 </template>
 
 <script setup>
+import { dismissSuccess } from '@/utils/feedback'
 import SortableHeader from '@/components/ui/SortableHeader.vue'
 import { useTableSort } from '@/utils/tableSort'
 import { computed, ref, onMounted } from 'vue'
@@ -300,6 +301,7 @@ const submitting = ref(false)
 const showStatusDetail = ref(false)
 const error = ref('')
 const success = ref('')
+dismissSuccess(success)
 const showAddDialog = ref(false)
 const editingIndex = ref(null)
 const originalName = ref('')

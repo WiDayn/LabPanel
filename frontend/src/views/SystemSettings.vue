@@ -4,73 +4,71 @@
 
     <main class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       <Card class="p-6">
-        <div class="mb-5">
-          <h2 class="text-lg font-semibold text-gray-900">系统标题</h2>
-          <p class="mt-1 text-sm text-gray-500">用于浏览器标题和页面顶部标题。</p>
-        </div>
-
-        <form class="space-y-4" @submit.prevent="saveTitle">
-          <div>
-            <label class="block text-sm font-medium mb-2">标题</label>
-            <Input v-model="titleForm.title" placeholder="请输入系统标题" />
+        <form class="space-y-3" @submit.prevent="saveTitle">
+          <label for="system-title" class="block text-lg font-semibold text-gray-900">系统标题</label>
+          <div class="flex items-center gap-3">
+            <Input id="system-title" v-model="titleForm.title" />
+            <Button type="submit" class="shrink-0" :disabled="savingTitle">{{ savingTitle ? '保存中…' : '保存' }}</Button>
           </div>
-
-          <div v-if="titleMessage" :class="titleMessageClass">{{ titleMessage }}</div>
-
-          <div class="flex justify-end">
-            <Button type="submit" :disabled="savingTitle">
-              {{ savingTitle ? '保存中...' : '保存标题' }}
-            </Button>
-          </div>
+          <div v-if="titleMessage" role="status" :class="titleMessageClass">{{ titleMessage }}</div>
         </form>
       </Card>
 
       <Card class="space-y-3 p-6">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="text-lg font-semibold text-gray-900">实验上报</h2>
+          <div class="flex items-center">
+            <h2 class="text-lg font-semibold text-gray-900">实验上报</h2>
+            <HintButton label="实验上报说明" text="启用时自动预留网桥 IP 并配置 DNS。同一 LXD 容器内的用户共享实验读写权限。关闭后暂停接收上报。" />
+          </div>
           <label class="flex items-center gap-2 text-sm">
-            <input type="checkbox" :checked="reporting.enabled" :disabled="reportBusy || reporting.enabled == null"
+            <input type="checkbox" role="switch" aria-label="启用实验上报" class="h-5 w-9 cursor-pointer appearance-none rounded-full bg-gray-300 p-0.5 transition-colors before:block before:h-4 before:w-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-blue-600 checked:before:translate-x-4 focus-visible:outline-blue-600 disabled:opacity-50" :checked="reporting.enabled" :disabled="reportBusy || reporting.enabled == null"
               @change="toggleReporting">
-            允许本机 LXD 容器上报
           </label>
         </div>
-        <p class="text-sm text-gray-600">启用时自动预留独立网桥 IP 并配置 DNS。容器内直接访问 http://kanban.lab-panel.lxd 。同一容器内的用户共享实验读写权限。关闭后将暂停接收上报。</p>
+        <div class="flex items-center gap-1">
+          <code class="select-all text-sm">kanban.lab-panel.lxd</code>
+          <CopyButton compact label="复制上报地址" text="http://kanban.lab-panel.lxd" />
+        </div>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <p class="text-sm text-gray-700" role="status">
             <span v-if="reportBusy">正在检查…</span>
             <span v-else-if="reportError || reporting.error" class="text-red-700">{{ reportError || reporting.error }}</span>
             <span v-else-if="!reporting.enabled">已关闭</span>
-            <span v-else>网桥 DNS {{ reporting.dns ? '正常' : '异常' }} · HTTP {{ reporting.health ? '正常' : '异常' }}</span>
+            <span v-else class="flex flex-wrap gap-4">
+              <span v-for="key in ['dns', 'health']" :key="key" class="inline-flex items-center gap-1.5">
+                <span class="h-2 w-2 rounded-full" :class="reporting[key] ? 'bg-emerald-500' : 'bg-red-500'"></span>
+                {{ key === 'dns' ? 'DNS' : 'HTTP' }} {{ reporting[key] ? '正常' : '异常' }}
+              </span>
+            </span>
           </p>
-          <Button variant="outline" size="sm" :disabled="reportBusy" @click="loadReporting()">检查连通性</Button>
+          <Button variant="outline" size="sm" :disabled="reportBusy || reporting.enabled === false" @click="loadReporting()">检查连通性</Button>
         </div>
       </Card>
 
       <Card class="p-6">
         <div class="mb-5">
           <h2 class="text-lg font-semibold text-gray-900">管理员账号</h2>
-          <p class="mt-1 text-sm text-gray-500">修改登录账号，或填写新密码后一起更新密码。</p>
         </div>
 
         <form class="space-y-4" @submit.prevent="saveAccount">
           <div>
             <label class="block text-sm font-medium mb-2">账号</label>
-            <Input v-model="accountForm.username" placeholder="请输入管理员账号" />
+            <Input v-model="accountForm.username" />
           </div>
 
           <div>
             <label class="block text-sm font-medium mb-2">当前密码</label>
-            <Input v-model="accountForm.currentPassword" type="password" placeholder="请输入当前密码" />
+            <Input v-model="accountForm.currentPassword" type="password" />
           </div>
 
           <div class="grid gap-4 sm:grid-cols-2">
             <div>
-              <label class="block text-sm font-medium mb-2">新密码</label>
-              <Input v-model="accountForm.newPassword" type="password" placeholder="不修改可留空" />
+              <label class="block text-sm font-medium mb-2">新密码（可选）</label>
+              <Input v-model="accountForm.newPassword" type="password" />
             </div>
             <div>
               <label class="block text-sm font-medium mb-2">确认新密码</label>
-              <Input v-model="accountForm.confirmPassword" type="password" placeholder="再次输入新密码" />
+              <Input v-model="accountForm.confirmPassword" type="password" />
             </div>
           </div>
 
@@ -89,13 +87,13 @@
           <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h2 class="text-lg font-semibold text-gray-900">系统更新</h2>
-              <p class="mt-1 text-sm text-gray-500">当前版本 {{ versionDisplay || '加载中' }}</p>
             </div>
 
             <div class="inline-flex w-fit rounded-md border bg-white p-1">
               <button
                 v-for="option in updateSources"
                 :key="option.value"
+                :disabled="applyingUpdate || checkingUpdate || probingUpdate"
                 type="button"
                 class="h-8 px-3 text-sm font-medium rounded transition-colors"
                 :class="updateSource === option.value ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'"
@@ -107,31 +105,37 @@
           </div>
         </div>
 
-        <div class="py-4 grid gap-4 sm:grid-cols-3">
-          <div class="rounded-md border bg-gray-50 p-4">
-            <div class="text-sm text-gray-500">当前 Commit</div>
-            <div class="mt-1 font-medium text-gray-900">{{ versionInfo.commit || '-' }}</div>
+        <dl class="grid gap-3 py-4 text-sm sm:grid-cols-[2fr_1fr_1fr]">
+          <div>
+            <dt class="text-gray-500">当前版本</dt>
+            <dd class="mt-1 break-all font-medium">{{ versionDisplay || '加载中…' }}</dd>
           </div>
-          <div class="rounded-md border bg-gray-50 p-4">
-            <div class="text-sm text-gray-500">远端 Commit</div>
-            <div class="mt-1 font-medium text-gray-900">{{ updateCheck?.remoteCommitShort || '-' }}</div>
+          <div>
+            <dt class="text-gray-500">远端提交</dt>
+            <dd class="mt-1 font-mono">{{ updateCheck?.remoteCommitShort || '—' }}</dd>
           </div>
-          <div class="rounded-md border bg-gray-50 p-4">
-            <div class="text-sm text-gray-500">节点测速</div>
-            <div class="mt-1 font-medium text-gray-900">{{ probeLatencyText }}</div>
+          <div>
+            <dt class="text-gray-500">延迟</dt>
+            <dd class="mt-1 tabular-nums">{{ probeLatencyText }}</dd>
           </div>
-        </div>
-
-        <div v-if="updateMessage" :class="updateMessageClass">{{ updateMessage }}</div>
+        </dl>
+        <div v-if="updateMessage" role="status" :class="updateMessageClass">{{ updateMessage }}</div>
+        <details v-if="updateCommand" class="mt-2 text-sm">
+          <summary class="cursor-pointer text-gray-600">任务详情</summary>
+          <div class="mt-1 flex items-center gap-2">
+            <code class="break-all text-xs">{{ updateCommand }}</code>
+            <CopyButton compact label="复制查询命令" :text="updateCommand" />
+          </div>
+        </details>
 
         <div class="mt-4 flex flex-wrap justify-end gap-3">
           <Button variant="outline" :disabled="probingUpdate || checkingUpdate || applyingUpdate" @click="probeUpdateSource">
             {{ probingUpdate ? '测速中...' : '测速' }}
           </Button>
-          <Button variant="outline" :disabled="checkingUpdate || applyingUpdate" @click="checkUpdate">
+          <Button variant="outline" :disabled="checkingUpdate || applyingUpdate || probingUpdate" @click="checkUpdate">
             {{ checkingUpdate ? '检查中...' : '检查更新' }}
           </Button>
-          <Button :disabled="applyingUpdate" @click="applyUpdate">
+          <Button :disabled="applyingUpdate || checkingUpdate || probingUpdate" @click="applyUpdate">
             {{ applyingUpdate ? '启动中...' : '开始更新' }}
           </Button>
         </div>
@@ -141,6 +145,9 @@
 </template>
 
 <script setup>
+import CopyButton from '@/components/ui/CopyButton.vue'
+import HintButton from '@/components/ui/HintButton.vue'
+import { dismissSuccess } from '@/utils/feedback'
 import { computed, onMounted, ref } from 'vue'
 import api from '@/utils/api'
 import AppHeader from '@/components/AppHeader.vue'
@@ -168,6 +175,9 @@ const accountMessage = ref('')
 const accountMessageType = ref('success')
 const updateMessage = ref('')
 const updateMessageType = ref('success')
+const updateCommand = ref('')
+dismissSuccess(titleMessage, titleMessageType)
+dismissSuccess(accountMessage, accountMessageType)
 const versionInfo = ref({})
 const updateCheck = ref(null)
 const probeResult = ref(null)
@@ -238,6 +248,7 @@ const selectUpdateSource = (source) => {
   saveUpdateSource(source)
   probeResult.value = null
   updateCheck.value = null
+  updateCommand.value = ''
   updateMessage.value = ''
 }
 
@@ -304,7 +315,9 @@ const saveAccount = async () => {
 }
 
 const probeUpdateSource = async () => {
+  updateCommand.value = ''
   updateMessage.value = ''
+  probeResult.value = null
   probingUpdate.value = true
   try {
     const response = await api.post('/system-update/probe', { source: updateSource.value })
@@ -312,7 +325,7 @@ const probeUpdateSource = async () => {
     updateMessageType.value = response.data.reachable ? 'success' : 'error'
     const label = selectedUpdateSource.value?.label || response.data.source || '当前节点'
     updateMessage.value = response.data.reachable
-      ? `${label} 连通，耗时 ${response.data.latencyMs} ms`
+      ? ''
       : `${label} 不可用：${response.data.message || '连通性检测失败'}`
   } catch (err) {
     updateMessageType.value = 'error'
@@ -323,6 +336,7 @@ const probeUpdateSource = async () => {
 }
 
 const checkUpdate = async () => {
+  updateCommand.value = ''
   updateMessage.value = ''
   checkingUpdate.value = true
   try {
@@ -340,12 +354,14 @@ const checkUpdate = async () => {
 }
 
 const applyUpdate = async () => {
+  updateCommand.value = ''
   updateMessage.value = ''
   applyingUpdate.value = true
   try {
     const response = await api.post('/system-update/apply', { source: updateSource.value })
     updateMessageType.value = 'success'
-    updateMessage.value = `${response.data.message || '更新任务已启动'}，${response.data.command || '请稍后刷新页面'}`
+    updateMessage.value = response.data.message || '更新任务已启动'
+    updateCommand.value = response.data.command || ''
   } catch (err) {
     updateMessageType.value = 'error'
     updateMessage.value = err.response?.data?.error || '启动更新失败'

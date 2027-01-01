@@ -1,10 +1,12 @@
 package service
 
 import (
+	"LabPanel/models"
 	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -77,5 +79,79 @@ func TestReporterConnection(t *testing.T) {
 	}
 	if !hasClientSocket(path, client, server) || hasClientSocket(path, server, client) {
 		t.Fatal("connection match mismatch")
+	}
+}
+
+func TestExperimentGPUAttribution(t *testing.T) {
+	ids, err := workerIDs(12, []int{13, 12, 15, 13})
+	if err != nil || !slices.Equal(ids, []int{13, 15}) {
+		t.Fatalf("worker set: %v, %v", ids, err)
+	}
+	if _, err := workerIDs(12, []int{0}); err != Invalid {
+		t.Fatal("invalid worker accepted")
+	}
+	r := Experiment{Container: "lab", Progress: Progress{State: "运行中"}}
+	keys := map[int]string{101: "first", 102: "second"}
+	p := models.GPUProcess{PID: 101, Identity: "first", ContainerName: "lab", UsedMemoryMiB: 210}
+	q := models.GPUProcess{PID: 102, Identity: "second", ContainerName: "lab", UsedMemoryMiB: 230}
+	stale := q
+	stale.Identity = "reused"
+	other := p
+	other.ContainerName = "other"
+	cards := []models.GPUDevice{
+		{Index: 0, Processes: []models.GPUProcess{p, p, q}},
+		{Index: 1, Processes: []models.GPUProcess{p, stale}},
+		{Index: 2, Processes: []models.GPUProcess{other, stale}},
+	}
+	r.matchGPUs(cards, keys)
+	if r.GPU != "GPU 0, GPU 1" || r.Memory != "650 MiB" || len(r.GPUs) != 2 || r.GPUs[0].Memory != 440 || !slices.Equal(r.GPUs[0].PIDs, []int{101, 102}) {
+		t.Fatal(r)
+	}
+	r.State = "已完成"
+	r.matchGPUs(cards, map[int]string{102: "second"})
+	if len(r.GPUs) != 2 {
+		t.Fatal("lost the last multi-card sample")
+	}
+	r.State = "运行中"
+	r.matchGPUs(cards, map[int]string{102: "second"})
+	if r.GPU != "GPU 0" || r.Memory != "230 MiB" {
+		t.Fatal("retired worker still counted", r)
+	}
+}
+
+func TestExperimentEstimates(t *testing.T) {
+	r := experimentRecord{Experiment: Experiment{Stages: []string{"training", "evaluate"}}}
+	p := Progress{Step: 1, Value: 40, Total: 100, Unit: "epoch", State: "运行中"}
+	r.advance(p, 1000)
+	if r.EstimatedStage != 0 || r.EstimatedFinish != 0 {
+		t.Fatal("no samples")
+	}
+	p.Value = 50
+	r.advance(p, 1020)
+	if r.EstimatedStage != 1120 || r.EstimatedFinish != 0 {
+		t.Fatal("resumed first stage", r)
+	}
+	p.ETASeconds = 145
+	r.advance(p, 1030)
+	if r.EstimatedFinish != 1175 {
+		t.Fatal("reported ETA", r)
+	}
+	p = Progress{Step: 2, Unit: "batch", State: "运行中"}
+	r.advance(p, 1050)
+	p.Value = 2
+	r.advance(p, 1055)
+	if r.EstimatedStage != 0 || r.EstimatedFinish != 0 {
+		t.Fatal("unknown total", r)
+	}
+	p.Total = 20
+	p.Value = 4
+	r.advance(p, 1060)
+	if r.EstimatedFinish != 1100 || r.EstimatedStage != 1100 {
+		t.Fatal("final stage estimate", r)
+	}
+	p.State = "已完成"
+	r.advance(p, 1100)
+	if r.EstimatedStage != 0 || r.EstimatedFinish != 0 {
+		t.Fatal("terminal ETA", r)
 	}
 }

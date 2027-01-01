@@ -14,7 +14,9 @@ func ExperimentRoutes(auth *gin.RouterGroup, gateway *Gateway) {
 		}
 		links := map[int]gin.H{}
 		for _, r := range runs {
-			links[r.PID] = gin.H{"id": r.ID, "name": r.Name, "container": r.Container}
+			for _, process := range r.Processes {
+				links[process.PID] = gin.H{"id": r.ID, "name": r.Name, "container": r.Container}
+			}
 		}
 		c.JSON(200, links)
 	})

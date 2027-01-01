@@ -30,7 +30,7 @@
         <!-- 右侧文档内容 -->
         <div class="flex-1 bg-white rounded-lg shadow-sm p-6">
           <div v-if="!selectedDocument" class="text-center py-20 text-gray-500">
-            请从左侧选择文档或创建新文档
+            未选择文档
           </div>
           <div v-else>
             <div class="flex items-center justify-between mb-4">
@@ -46,7 +46,7 @@
             <div v-if="editMode" class="space-y-4">
               <div>
                 <label class="block text-sm font-medium mb-2">标题</label>
-                <Input v-model="editingDoc.title" placeholder="文档标题" />
+                <Input v-model="editingDoc.title" aria-label="文档标题" />
               </div>
               <div>
                 <label class="block text-sm font-medium mb-2">内容 (Markdown)</label>
@@ -56,7 +56,7 @@
                 <textarea
                   v-model="editingDoc.content"
                   class="w-full h-96 p-3 border rounded-md font-mono text-sm"
-                  placeholder="输入Markdown内容..."
+                  aria-label="Markdown 内容"
                 ></textarea>
               </div>
               <div class="flex gap-2">
@@ -85,7 +85,7 @@
         <div class="space-y-4">
           <div>
             <label class="block text-sm font-medium mb-2">标题</label>
-            <Input v-model="newDoc.title" placeholder="请输入文档标题" />
+            <Input v-model="newDoc.title" aria-label="文档标题" />
           </div>
           <div class="flex gap-2 justify-end">
             <Button variant="outline" @click="closeCreateDialog">取消</Button>

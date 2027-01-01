@@ -4,19 +4,19 @@
       <h1 class="text-2xl font-bold text-center mb-6">{{ appTitle }}</h1>
       <form @submit.prevent="handleLogin" class="space-y-4">
         <div>
-          <label class="block text-sm font-medium mb-2">用户名</label>
+          <label for="login-username" class="block text-sm font-medium mb-2">用户名</label>
           <Input
             v-model="username"
-            placeholder="请输入用户名"
+            id="login-username"
             required
           />
         </div>
         <div>
-          <label class="block text-sm font-medium mb-2">密码</label>
+          <label for="login-password" class="block text-sm font-medium mb-2">密码</label>
           <Input
             v-model="password"
             type="password"
-            placeholder="请输入密码"
+            id="login-password"
             required
           />
         </div>

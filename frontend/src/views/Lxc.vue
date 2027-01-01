@@ -4,51 +4,31 @@
 
     <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div class="space-y-6">
-        <Card class="p-4">
-          <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <h2 class="text-base font-semibold">宿主机 IP</h2>
-              <p class="mt-1 text-sm text-gray-600">
-                这里区分了“容器内访问宿主机”和“局域网其他设备访问宿主机”两种地址，避免混淆。
-              </p>
-              <p class="mt-1 text-sm text-gray-600">
-                当前 LXC 容器里如果要访问宿主机，请优先使用
-                <span class="font-medium text-gray-800">{{ hostInfo.recommendedContainerHostIP || '-' }}</span>
-              </p>
-            </div>
+        <Card class="p-5">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-base font-semibold">宿主机 IP</h2>
             <Button variant="outline" size="sm" @click="loadHostInfo" :disabled="loadingHostInfo">
-              {{ loadingHostInfo ? '刷新中...' : '刷新 IP' }}
+              {{ loadingHostInfo ? '刷新中…' : '刷新' }}
             </Button>
           </div>
-          <div class="mt-3 grid gap-3 md:grid-cols-2">
-            <div class="rounded-lg border border-gray-200 bg-gray-50 p-3">
-              <div class="text-xs font-medium text-gray-500">容器内访问宿主机（LXD 网桥地址）</div>
-              <div class="mt-1 break-all text-sm font-medium text-gray-900">
-                {{ hostInfo.recommendedContainerHostIP || '未检测到' }}
+          <div class="mt-3 grid gap-4 sm:grid-cols-2">
+            <div v-for="group in hostAddresses" :key="group.label">
+              <div class="flex items-center text-xs text-gray-600">
+                {{ group.label }}<HintButton :label="group.label + '说明'" :text="group.tip" />
               </div>
-              <div class="mt-1 text-xs text-gray-500">
-                适合在容器里连接宿主机上的 SSH、HTTP、数据库等服务。
+              <div v-if="group.values.length" class="flex flex-wrap gap-x-4">
+                <div v-for="ip in group.values" :key="ip" class="inline-flex items-center gap-1">
+                  <code class="select-all text-sm font-medium">{{ ip }}</code>
+                  <CopyButton compact :label="'复制 ' + ip" :text="ip" />
+                </div>
               </div>
-            </div>
-            <div class="rounded-lg border border-gray-200 bg-gray-50 p-3">
-              <div class="text-xs font-medium text-gray-500">局域网其他设备访问宿主机</div>
-              <div class="mt-1 break-all text-sm font-medium text-gray-900">
-                {{ hostInfo.lanIPs.length ? hostInfo.lanIPs.join(' / ') : '未检测到' }}
-              </div>
-              <div class="mt-1 text-xs text-gray-500">
-                适合你的电脑、手机或同网段其他服务器访问这台宿主机。
-              </div>
+              <span v-else class="text-sm text-gray-500">{{ loadingHostInfo ? '…' : '未检测到' }}</span>
             </div>
           </div>
         </Card>
 
         <section class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-          <div class="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <h2 class="text-base font-semibold text-gray-900">容器默认设置</h2>
-              <p class="mt-1 text-xs text-gray-500">设置新建容器默认镜像，以及容器备份导出的保存目录。</p>
-            </div>
-          </div>
+          <h2 class="px-5 py-4 text-base font-semibold text-gray-900">容器默认设置</h2>
           <div class="border-t border-gray-200 p-4">
             <div class="grid gap-4 lg:grid-cols-2">
               <div>
@@ -69,16 +49,8 @@
               </div>
             </div>
             <div class="mt-4 flex flex-col gap-3 border-t border-gray-200 pt-4 sm:flex-row sm:items-center">
-              <div class="space-y-1 text-sm text-gray-500">
-                <p>
-                  当前新建容器默认使用：<span class="font-medium text-gray-700">{{ appConfig.lxcImage || 'ubuntu:22.04' }}</span>
-                </p>
-                <p>
-                  当前容器备份将保存到：<span class="font-medium text-gray-700 break-all">{{ appConfig.lxcBackupDir || './backups' }}</span>
-                </p>
-              </div>
               <Button class="sm:ml-auto" @click="saveAppConfig" :disabled="savingAppConfig || loadingAppConfig">
-                {{ savingAppConfig ? '保存中...' : '保存容器设置' }}
+                {{ savingAppConfig ? '保存中...' : '保存' }}
               </Button>
             </div>
           </div>
@@ -421,7 +393,7 @@
           <p v-if="createError" role="alert" class="break-words rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{{ createError }}</p>
           <div>
             <label class="block text-sm font-medium mb-2">容器名称</label>
-            <Input v-model="newContainer.name" placeholder="请输入容器名称" />
+            <Input v-model="newContainer.name" />
           </div>
           <label v-if="storagePools.length" class="block text-sm font-medium">
             存储池
@@ -501,13 +473,11 @@
           </div>
           <div v-if="newContainer.sourceType === 'default_image'">
             <label class="block text-sm font-medium mb-2">默认镜像</label>
-            <Input :value="appConfig.lxcImage || 'ubuntu:22.04'" disabled />
-            <p class="mt-1 text-xs text-gray-500">使用上方“容器默认配置”中的默认镜像创建。</p>
+            <Input :model-value="appConfig.lxcImage || 'ubuntu:22.04'" disabled />
           </div>
           <div v-if="newContainer.sourceType === 'custom_image'">
             <label class="block text-sm font-medium mb-2">自定义镜像</label>
-            <Input v-model="newContainer.image" placeholder="例如 ubuntu:24.04 / images:debian/12" />
-            <p class="mt-1 text-xs text-gray-500">填写 LXD 镜像名称。</p>
+            <Input v-model="newContainer.image" placeholder="ubuntu:24.04" />
           </div>
           <div v-if="newContainer.sourceType === 'backup'">
             <div
@@ -560,7 +530,7 @@
           </div>
           <div>
             <label class="block text-sm font-medium mb-2">Root密码</label>
-            <Input v-model="newContainer.password" type="password" placeholder="请输入root密码" />
+            <Input v-model="newContainer.password" type="password" />
           </div>
           <div class="flex gap-2 justify-end">
             <Button variant="outline" @click="closeCreateDialog" :disabled="creating">取消</Button>
@@ -630,7 +600,7 @@
           </div>
           <div>
             <label class="block text-sm font-medium mb-2">新Root密码</label>
-            <Input v-model="passwordContainer.password" type="password" placeholder="请输入新密码" />
+            <Input v-model="passwordContainer.password" type="password" />
           </div>
           <div class="flex gap-2 justify-end">
             <Button variant="outline" @click="closePasswordDialog" :disabled="changingPassword">取消</Button>
@@ -714,6 +684,9 @@
 </template>
 
 <script setup>
+import { dismissSuccess } from '@/utils/feedback'
+import CopyButton from '@/components/ui/CopyButton.vue'
+import HintButton from '@/components/ui/HintButton.vue'
 import SortableHeader from '@/components/ui/SortableHeader.vue'
 import { useTableSort } from '@/utils/tableSort'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -745,6 +718,7 @@ const backupArchives = ref([])
 const groups = ref([])
 const error = ref('')
 const success = ref('')
+dismissSuccess(success)
 const openActionMenu = ref('')
 const actionMenuPosition = ref({ top: 0, left: 0 })
 const showCreateDialog = ref(false)
@@ -1128,6 +1102,11 @@ const loadAppConfig = async () => {
     loadingAppConfig.value = false
   }
 }
+
+const hostAddresses = computed(() => [
+  { label: '容器网桥', tip: '容器内访问宿主机时使用。', values: [hostInfo.value.recommendedContainerHostIP].filter(Boolean) },
+  { label: '局域网', tip: '同一局域网的其他设备访问宿主机时使用。', values: hostInfo.value.lanIPs },
+])
 
 const loadHostInfo = async () => {
   loadingHostInfo.value = true

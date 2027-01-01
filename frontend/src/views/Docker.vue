@@ -62,10 +62,9 @@
 
           <section v-if="activeTab === 'containers'" class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
             <div class="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-              <div>
-                <h2 class="text-base font-semibold text-gray-900">Docker 容器管理</h2>
-                <p class="mt-1 text-xs text-gray-500">{{ containers.length }} 个容器</p>
-              </div>
+              <h2 class="text-base font-semibold text-gray-900">
+                容器 <span class="ml-1 text-xs font-normal tabular-nums text-gray-500">{{ containers.length }}</span>
+              </h2>
             </div>
 
             <div class="panel-table-frame m-4">
@@ -127,10 +126,9 @@
 
           <section v-else class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
             <div class="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-              <div>
-                <h2 class="text-base font-semibold text-gray-900">Docker 镜像管理</h2>
-                <p class="mt-1 text-xs text-gray-500">{{ images.length }} 个镜像</p>
-              </div>
+              <h2 class="text-base font-semibold text-gray-900">
+                镜像 <span class="ml-1 text-xs font-normal tabular-nums text-gray-500">{{ images.length }}</span>
+              </h2>
             </div>
 
             <div class="panel-table-frame m-4">
@@ -170,6 +168,7 @@
 </template>
 
 <script setup>
+import { dismissSuccess } from '@/utils/feedback'
 import SortableHeader from '@/components/ui/SortableHeader.vue'
 import { useTableSort, sortSize } from '@/utils/tableSort'
 import { computed, onMounted, ref } from 'vue'
@@ -180,6 +179,7 @@ import Button from '@/components/ui/Button.vue'
 const loading = ref(false)
 const error = ref('')
 const success = ref('')
+dismissSuccess(success)
 const activeTab = ref('containers')
 const dockerData = ref({ ready: false, check: {}, containers: [], images: [] })
 

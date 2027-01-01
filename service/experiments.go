@@ -5,40 +5,49 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
+	"reflect"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
 type Experiment struct {
-	ID        int64    `json:"id"`
-	Name      string   `json:"name"`
-	Container string   `json:"container"`
-	PID       int      `json:"pid"`
-	LocalPID  int      `json:"localPid"`
-	Command   string   `json:"command"`
-	Cwd       string   `json:"cwd"`
-	Output    string   `json:"output"`
-	Log       string   `json:"log"`
-	Note      string   `json:"note"`
-	Source    string   `json:"source"`
-	Stages    []string `json:"stages"`
-	Started   int64    `json:"started"`
-	Updated   int64    `json:"updated"`
-	GPU       string   `json:"gpu"`
-	Memory    string   `json:"memory"`
+	ID              int64               `json:"id"`
+	Name            string              `json:"name"`
+	Container       string              `json:"container"`
+	PID             int                 `json:"pid"`
+	LocalPID        int                 `json:"localPid"`
+	Command         string              `json:"command"`
+	Cwd             string              `json:"cwd"`
+	Output          string              `json:"output"`
+	Log             string              `json:"log"`
+	Note            string              `json:"note"`
+	Source          string              `json:"source"`
+	Stages          []string            `json:"stages"`
+	Started         int64               `json:"started"`
+	Updated         int64               `json:"updated"`
+	GPU             string              `json:"gpu"`
+	Memory          string              `json:"memory"`
+	Processes       []ExperimentProcess `json:"processes,omitempty"`
+	GPUs            []ExperimentGPU     `json:"gpus,omitempty"`
+	EstimatedFinish int64               `json:"estimatedFinishAt,omitempty"`
+	EstimatedStage  int64               `json:"estimatedStageAt,omitempty"`
+	ServerTime      int64               `json:"serverTime,omitempty"`
 	Progress
 }
 type Progress struct {
-	Seq   int64  `json:"seq"`
-	Step  int    `json:"step"`
-	Value int64  `json:"value"`
-	Total int64  `json:"total"`
-	Unit  string `json:"unit"`
-	State string `json:"state"`
+	LocalPIDs  []int  `json:"localPids,omitempty"`
+	ETASeconds int64  `json:"etaSeconds,omitempty"`
+	Seq        int64  `json:"seq"`
+	Step       int    `json:"step"`
+	Value      int64  `json:"value"`
+	Total      int64  `json:"total"`
+	Unit       string `json:"unit"`
+	State      string `json:"state"`
 }
 
 type Reporter struct {
@@ -51,7 +60,7 @@ var runMu sync.Mutex
 var jobName = regexp.MustCompile("^[a-z0-9]+-[a-z0-9]+-[a-z0-9]+$")
 var bootID, _ = os.ReadFile("/proc/sys/kernel/random/boot_id")
 var Denied = errors.New("来源地址未匹配，请从实验所在容器直连网桥并关闭代理")
-var Invalid = errors.New("请核对名称、绝对路径、阶段、进度及容器内 PID")
+var Invalid = errors.New("请核对名称、绝对路径、阶段、进度、预计剩余秒数及容器内进程列表")
 var Conflict = errors.New("进程已绑定、已退出或更新顺序错误")
 
 func InitExperiments() error {
@@ -116,73 +125,60 @@ func processIdentity(pid int) string {
 	}
 	return fmt.Sprintf("%s:%d:%s", strings.TrimSpace(string(bootID)), pid, fields[19])
 }
-func resolveExperiment(r *Experiment) string {
-	entries, _ := os.ReadDir("/proc")
-	identity := ""
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		_, owner := processOwner(pid)
-		if owner != r.Container {
-			continue
-		}
-		base := "/proc/" + e.Name()
-		before := processIdentity(pid)
-		status, _ := os.ReadFile(base + "/status")
-		for _, line := range strings.Split(string(status), "\n") {
-			if !strings.HasPrefix(line, "NSpid:") {
-				continue
-			}
-			ids := strings.Fields(line)
-			if len(ids) != 3 || ids[2] != strconv.Itoa(r.LocalPID) {
-				continue
-			}
-			if identity != "" || before == "" || before != processIdentity(pid) {
-				return ""
-			}
-			cmd, _ := os.ReadFile(base + "/comm")
-			r.Command = strings.TrimSpace(string(cmd))
-			r.PID = pid
-			identity = before
-		}
-	}
-	return identity
-}
+
+// Largest timestamp that fits the four-digit calendar year displayed by the panel.
+const lastCalendarSecond int64 = 253402300799
+
 func (r Experiment) valid() bool {
+	if r.ETASeconds < 0 || r.ETASeconds > lastCalendarSecond-r.Updated {
+		return false
+	}
 	if r.Step < 1 || r.Step > len(r.Stages) || r.Total < 0 || r.Value < 0 || r.Total > 0 && r.Value > r.Total || len(r.Unit) > 48 {
 		return false
 	}
 	return r.State == "运行中" || r.State == "已完成" || r.State == "失败" || r.State == "已取消"
 }
-func (r *Experiment) resources() {
-	gpu := GetGPUMonitorService()
-	gpu.mu.RLock()
-	defer gpu.mu.RUnlock()
-	if !gpu.snapshot.Available {
+
+// Keep an independent baseline for each stage. Resumed jobs may start with
+// a nonzero counter, so only use observations made after registration.
+func (r *experimentRecord) advance(next Progress, now int64) {
+	if r.StageStart == 0 && r.Updated > 0 {
+		r.StageStart, r.StageBase = r.Updated, r.Value
+	}
+	if r.StageStart == 0 || next.Step != r.Step || next.Unit != r.Unit || now < r.StageStart {
+		r.StageStart, r.StageBase = now, next.Value
+	}
+	r.Progress = next
+	r.Updated = now
+	r.EstimatedFinish, r.EstimatedStage = 0, 0
+	if r.State != "运行中" {
 		return
 	}
-	var cards []string
-	var memory int64
-	for _, card := range gpu.snapshot.GPUs {
-		for _, p := range card.Processes {
-			if p.PID == r.PID && p.ContainerName == r.Container && p.Identity == processIdentity(r.PID) && p.Identity != "" {
-				cards = append(cards, fmt.Sprintf("GPU %d", card.Index))
-				memory += p.UsedMemoryMiB
-			}
-		}
+	if next.ETASeconds > 0 && next.ETASeconds <= lastCalendarSecond-now {
+		r.EstimatedFinish = now + next.ETASeconds
 	}
-	if len(cards) > 0 {
-		r.GPU = strings.Join(cards, ", ")
-		r.Memory = fmt.Sprintf("%d MiB", memory)
+	if next.Total <= next.Value || next.Value <= r.StageBase || now <= r.StageStart {
+		return
+	}
+	seconds := math.Ceil(float64(next.Total-next.Value) * float64(now-r.StageStart) / float64(next.Value-r.StageBase))
+	if seconds > float64(lastCalendarSecond-now) {
+		return
+	}
+	r.EstimatedStage = now + int64(seconds)
+	if next.Step == len(r.Stages) && next.ETASeconds == 0 {
+		r.EstimatedFinish = r.EstimatedStage
 	}
 }
+
 func RegisterExperiment(peer Reporter, input Experiment) (int64, error) {
 	if peer.UUID == "" || peer.Container == "" {
 		return 0, Denied
 	}
 	now := time.Now().Unix()
+	if input.LocalPID == 0 && len(input.LocalPIDs) > 0 {
+		input.LocalPID = input.LocalPIDs[0]
+	}
+	input.Updated = now
 	if input.ID != 0 || len(input.Source) > 128 {
 		return 0, Invalid
 	}
@@ -200,16 +196,24 @@ func RegisterExperiment(peer Reporter, input Experiment) (int64, error) {
 		}
 	}
 	input.Container = peer.Container
-	input.ID = 0
-	input.GPU = "—"
-	input.Memory = ""
+	input.clearGPUs()
 	input.Started = now
-	input.Updated = now
-	identity := resolveExperiment(&input)
-	if identity == "" {
-		return 0, Invalid
+	input.Processes = nil
+	input.ServerTime = 0
+	ids, err := workerIDs(input.LocalPID, input.LocalPIDs)
+	if err != nil {
+		return 0, err
 	}
-
+	input.LocalPIDs = ids
+	bindings, err := resolveWorkers(peer.Container, append([]int{input.LocalPID}, ids...))
+	if err != nil {
+		return 0, err
+	}
+	primary := bindings[0]
+	identity := primary.Identity
+	input.PID, input.Command = primary.PID, primary.Command
+	record := experimentRecord{Experiment: input, Workers: bindings[1:]}
+	record.advance(input.Progress, now)
 	runMu.Lock()
 	defer runMu.Unlock()
 	if identity != processIdentity(input.PID) {
@@ -219,13 +223,13 @@ func RegisterExperiment(peer Reporter, input Experiment) (int64, error) {
 	var id int64
 	var owner string
 	var data []byte
-	err := db.QueryRow("SELECT id,owner,payload FROM experiments WHERE live=1 AND identity=?", identity).Scan(&id, &owner, &data)
+	err = db.QueryRow("SELECT id,owner,payload FROM experiments WHERE live=1 AND identity=?", identity).Scan(&id, &owner, &data)
 	if err == nil {
 		var prior Experiment
 		if err = json.Unmarshal(data, &prior); err != nil {
 			return 0, err
 		}
-		if owner == peer.UUID && prior.Name == input.Name && prior.Cwd == input.Cwd && prior.LocalPID == input.LocalPID {
+		if owner == peer.UUID && prior.Name == input.Name && prior.Cwd == input.Cwd && prior.LocalPID == input.LocalPID && slices.Equal(prior.LocalPIDs, input.LocalPIDs) {
 			return id, nil
 		}
 		return 0, Conflict
@@ -233,8 +237,11 @@ func RegisterExperiment(peer Reporter, input Experiment) (int64, error) {
 	if err != sql.ErrNoRows {
 		return 0, err
 	}
-	input.resources()
-	data, err = json.Marshal(input)
+	if err := checkWorkerClaims(db, peer.UUID, 0, bindings); err != nil {
+		return 0, err
+	}
+	record.resources(record.liveProcesses(identity))
+	data, err = json.Marshal(record)
 	if err != nil {
 		return 0, err
 	}
@@ -261,31 +268,55 @@ func UpdateExperiment(peer Reporter, id int64, progress Progress) (int64, error)
 	if err != nil {
 		return 0, err
 	}
-	var r Experiment
+	var r experimentRecord
 	if err = json.Unmarshal(data, &r); err != nil {
 		return 0, err
 	}
-	if progress == r.Progress {
+	if progress.LocalPIDs == nil {
+		progress.LocalPIDs = r.LocalPIDs
+	} else {
+		progress.LocalPIDs, err = workerIDs(r.LocalPID, progress.LocalPIDs)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if reflect.DeepEqual(progress, r.Progress) {
 		return id, nil
 	}
 	if r.State != "运行中" || progress.Seq <= r.Seq || progress.Step < r.Step || progress.Step == r.Step && progress.Value < r.Value {
 		return 0, Conflict
 	}
-	if progress.State == "运行中" && identity != processIdentity(r.PID) {
+	keys := r.liveProcesses(identity)
+	if progress.State == "运行中" && len(keys) == 0 {
 		return 0, Conflict
 	}
-	r.Progress = progress
+	if !slices.Equal(r.LocalPIDs, progress.LocalPIDs) {
+		r.clearGPUs()
+		workers, err := resolveWorkers(r.Container, progress.LocalPIDs)
+		if err != nil {
+			return 0, err
+		}
+		if err = checkWorkerClaims(db, peer.UUID, id, workers); err != nil {
+			return 0, err
+		}
+		r.Workers = workers
+		keys = r.liveProcesses(identity)
+		if len(keys) == 0 {
+			return 0, Conflict
+		}
+	}
+	r.advance(progress, time.Now().Unix())
 	if !r.valid() {
 		return 0, Invalid
 	}
-	r.Updated = time.Now().Unix()
-	if identity == processIdentity(r.PID) {
-		r.resources()
+	if len(keys) > 0 {
+		r.resources(keys)
 	}
 	data, _ = json.Marshal(r)
 	_, err = db.Exec("UPDATE experiments SET live=?,payload=? WHERE id=?", r.State == "运行中", data, id)
 	return id, err
 }
+
 func SaveNote(id string, note string) error {
 	runMu.Lock()
 	defer runMu.Unlock()
@@ -294,7 +325,7 @@ func SaveNote(id string, note string) error {
 	if err := db.QueryRow("SELECT payload FROM experiments WHERE id=?", id).Scan(&data); err != nil {
 		return err
 	}
-	var r Experiment
+	var r experimentRecord
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
@@ -303,6 +334,7 @@ func SaveNote(id string, note string) error {
 	_, err := db.Exec("UPDATE experiments SET payload=? WHERE id=?", data, id)
 	return err
 }
+
 func Experiments(activeOnly bool) ([]Experiment, error) {
 	return listExperiments(activeOnly, "", 0)
 }
@@ -341,13 +373,13 @@ func listExperiments(activeOnly bool, owner string, id int64) ([]Experiment, err
 		if err := rows.Scan(&id, &identity, &data); err != nil {
 			return nil, err
 		}
-		var r Experiment
+		var r experimentRecord
 		if err := json.Unmarshal(data, &r); err != nil {
 			return nil, err
 		}
 		r.ID = id
 		if r.State == "运行中" {
-			if identity != processIdentity(r.PID) {
+			if keys := r.liveProcesses(identity); len(keys) == 0 {
 				if activeOnly {
 					continue
 				}
@@ -357,11 +389,20 @@ func listExperiments(activeOnly bool, owner string, id int64) ([]Experiment, err
 					r.State = "上报中断"
 				}
 				if !activeOnly {
-					r.resources()
+					// Only show current assignments on the live board. The stored
+					// sample is retained for history after workers release CUDA.
+					r.clearGPUs()
+					r.resources(keys)
 				}
 			}
 		}
-		out = append(out, r)
+		if r.State != "运行中" {
+			r.EstimatedFinish = 0
+			r.EstimatedStage = 0
+			r.ETASeconds = 0
+		}
+		r.ServerTime = time.Now().Unix()
+		out = append(out, r.Experiment)
 	}
 	return out, rows.Err()
 }

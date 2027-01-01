@@ -62,7 +62,6 @@ function cellTone(pair) {
       <header class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4 py-3 sm:px-5">
         <div class="flex items-baseline gap-2">
           <h3 class="text-sm font-semibold text-gray-900">GPU 拓扑</h3>
-          <span v-if="gpus.length > 1" class="text-xs text-gray-600">宿主机</span>
         </div>
         <div v-if="hasTopology" class="inline-flex gap-0.5 rounded-md bg-gray-100 p-0.5" role="group" aria-label="拓扑视图">
           <button v-for="option in modes" :key="option.id" type="button" :aria-pressed="mode === option.id"
