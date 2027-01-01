@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Activity, Cable, Check, ChevronLeft, ChevronRight, Copy, Fan, Gpu, MemoryStick, RefreshCw, Thermometer, Zap } from 'lucide-vue-next'
+import { Activity, Cable, Check, ChevronLeft, ChevronRight, Copy, Fan, Gpu, MemoryStick, Refresh, Thermometer, Zap } from '@/icons'
 import GpuChart from '@/components/GpuChart.vue'
 import GpuInterconnect from '@/components/GpuInterconnect.vue'
 import GpuStatus from '@/components/GpuStatus.vue'
@@ -87,7 +87,7 @@ async function reload() {
       </div>
       <div class="refresh">
         <span v-if="Number.isFinite(stamp)"><i v-if="gpuStatus.available && !failed" class="live-dot"></i>采样于 {{ clock(stamp,true) }}</span>
-        <Button variant="outline" size="sm" @click="reload" :disabled="refreshing" :aria-busy="refreshing"><RefreshCw :class="{spin:refreshing}"/>刷新</Button>
+        <Button variant="outline" size="sm" @click="reload" :disabled="refreshing" :aria-busy="refreshing"><Refresh :class="{spin:refreshing}"/>刷新</Button>
       </div>
     </header>
     <div v-if="gpuStatus.available === false || !gpuCount" class="panel empty" role="status">
@@ -185,10 +185,10 @@ async function reload() {
 .refresh span { gap:8px; color:var(--muted); font-size:12px; }
 .spin { animation:spin-once .85s linear infinite; }
 @keyframes spin-once { from { transform:rotate(-360deg); } }
-.tabs { background:var(--soft); padding:3px; border-radius:11px; gap:2px; }
-.tabs button { height:28px; gap:5px; padding:0 12px; font-size:12px; border-radius:8px; color:var(--muted); font-weight:500; }
+.tabs { background:var(--soft); padding:3px; border-radius:8px; gap:2px; }
+.tabs button { height:28px; gap:5px; padding:0 12px; font-size:12px; border-radius:6px; color:var(--muted); font-weight:500; }
 .tabs button:hover { color:var(--text); }
-.tabs button[aria-pressed=true] { background:#fff; color:var(--text); box-shadow:0 1px 3px #17213218,0 0 0 1px #151c2110; }
+.tabs button[aria-pressed=true] { background:#fff; color:var(--text); box-shadow:var(--shadow); }
 .device-line,.device-line div { justify-content:space-between; font-size:12px; color:var(--muted); gap:10px; flex-wrap:wrap; }
 .device-line { margin-bottom:18px; }
 .device-line div { justify-content:flex-start; }
@@ -201,9 +201,9 @@ async function reload() {
 .pagination .compare[aria-pressed=true] { background:var(--mint); color:var(--accent); border-color:#b8dfe6; }
 .pagination button:disabled { opacity:.35; }
 .picker { display:grid; grid-template-columns:repeat(min(8,var(--count)),minmax(0,1fr)); gap:9px; }
-.gpu-option { display:grid; text-align:left; gap:6px; padding:12px clamp(8px,1cqi,13px); border:1px solid var(--line); border-radius:14px; min-width:0; box-shadow:var(--shadow); background:#fff; }
-.gpu-option:hover { border-color:#b4cbd2; transform:translateY(-1px); }
-.gpu-option[aria-pressed=true] { background:#f1fafb; border-color:#8ec6d1; box-shadow:0 0 0 2px #188aa00b,0 3px 10px #075d7412; }
+.gpu-option { display:grid; text-align:left; gap:6px; padding:12px clamp(8px,1cqi,13px); border:1px solid var(--line); border-radius:9px; min-width:0; background:#fff; }
+.gpu-option:hover { border-color:#9fb7c0; background:#fafcfc; }
+.gpu-option[aria-pressed=true] { background:#f1fafb; border-color:#8ec6d1; box-shadow:inset 0 -2px var(--accent); }
 .identity { gap:6px; font-size:12.5px; font-weight:540; }
 .identity i { height:7px; width:7px; border-radius:50%; background:var(--ink); }
 .identity svg { margin-left:auto; color:var(--accent); }
@@ -215,7 +215,7 @@ async function reload() {
 .trends { padding:16px var(--gutter); }
 .chart-head { justify-content:space-between; flex-wrap:wrap; gap:10px; }
 .scope { gap:8px; font-size:15px; font-weight:590; color:var(--muted); }
-.scope button:not(.crumb),h2 { color:var(--text); }
+h2 { color:var(--text); }
 .scope .crumb { font-size:13px; font-weight:470; }
 .scope .crumb:hover { color:var(--accent); }
 .scope .uuid { font-size:11px; font-weight:470; background:var(--soft); border-radius:7px; padding:4px 7px; }
@@ -253,7 +253,8 @@ async function reload() {
   .picker { grid-template-columns:repeat(min(2,var(--count)),minmax(0,1fr)); gap:6px; }
   .gpu-option { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:1px; }
   .load { flex-direction:row-reverse; }
-  .load svg { width:32px; }
+  .identity svg { display:none; }
+  .load svg { width:25px; }
   .refresh span,.device-line > span { display:none; }
   .device-line div { gap:6px; font-size:11px; }
   .device-line div span { padding-left:6px; }

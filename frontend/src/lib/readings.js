@@ -33,7 +33,6 @@ export function lxcInventory(list, metrics) {
 }
 
 const states = { '运行中':'running', '已完成':'done', '失败':'failed', '已取消':'cancelled', '已退出':'exited', '上报中断':'stale' }
-const colors = ['cyan','amber','violet','blue','green','rose']
 function worker(process, cards) {
   const card = cards.find(g=>g.pids.includes(process.pid))
   return {
@@ -48,10 +47,8 @@ export function experiment(run) {
   const ratio = run.total > 0 ? Math.min(1,Math.max(0,run.value/run.total)) : null
   const cards = (run.gpus || []).map(card=>({...card,pids:card.pids || []}))
   const workers = run.processes?.length ? run.processes : (run.pid ? [run] : [])
-  const parts = run.name.split('-').filter(Boolean)
-  const initials = (parts.length > 1 ? parts[0][0] + parts[1][0] : run.name.slice(0,2)).toUpperCase()
   return {
-    ...run, id:String(run.id), status, initials, color:colors[run.id % colors.length],
+    ...run, id:String(run.id), status,
     dir:run.cwd, stages, step, stage:stages[step-1] || '', total:stages.length,
     startedAt:run.started*1000, lastReport:run.updated*1000,
     endedAt:['running','stale'].includes(status) ? null : run.updated*1000,

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, useId, watch } from 'vue'
-import { ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Box, ChevronDown, Search, SquareTerminal, X } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Box, ChevronDown, Search, Terminal, X } from '@/icons'
 import { Button } from '@/components/ui/button'
 import Tip from './Tip.vue'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -138,7 +138,7 @@ watch([frame, open, linked, query, () => props.jobId, () => props.selected?.inde
           </tr>
         </tbody>
       </table>
-      <div v-else class="empty"><SquareTerminal :size="17" aria-hidden="true" />{{ query.trim() ? '没有匹配的进程' : '暂无显卡计算进程' }}</div>
+      <div v-else class="empty"><Terminal :size="17" aria-hidden="true" />{{ query.trim() ? '没有匹配的进程' : '暂无显卡计算进程' }}</div>
     </div>
   </section>
 </template>

@@ -2,8 +2,8 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import {
   ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Box, ChevronLeft, ChevronRight, Cpu, Download,
-  FlaskConical, Gpu, ListFilter, MemoryStick, Microchip, Search, X,
-} from 'lucide-vue-next'
+  Flask, Gpu, ListFilter, MemoryStick, VideoMemory, Search, X,
+} from '@/icons'
 import { Button } from '@/components/ui/button'
 import HostTrend from '@/components/HostTrend.vue'
 import Choice from '@/components/Choice.vue'
@@ -65,7 +65,7 @@ const metrics = computed(() => {
   if (host.temperatureC > 0) cpuDetail.push(`${formatNumber.format(host.temperatureC)} °C`)
   return [
     {
-      label: 'GPU 利用率', icon: Gpu,
+      label: 'GPU 平均负载', icon: Gpu,
       percent: loads.length ? loads.reduce((sum, value) => sum + value, 0) / loads.length : null,
       detail: !gpuCount ? (gpuMessage.value ? '监控不可用' : loading.value ? '读取中…' : '暂无 GPU')
         : loads.length !== gpuCount ? `${loads.length} / ${gpuCount} 张有读数`
@@ -73,7 +73,7 @@ const metrics = computed(() => {
       bars: loads,
     },
     {
-      label: '显存占用', icon: Microchip,
+      label: '显存占用', icon: VideoMemory,
       ...memoryUsage(gpuSum('memory'), gpuSum('total')),
     },
     {
@@ -323,7 +323,7 @@ function exportProcesses() {
               主机进程
             </Button>
           </div>
-          <span class="count" aria-live="polite">{{ visibleProcesses.length }}</span>
+          <span class="count" aria-live="polite">{{ visibleProcesses.length }}<template v-if="visibleProcesses.length !== processes.length"> / {{ processes.length }}</template></span>
           <Tip v-if="target" :text="linkedJob?.name">
             <Button type="button" size="sm" variant="ghost" class="job-filter"
               :aria-label="`清除实验筛选 #${target}，显示全部进程`" @click="clearFilters">
@@ -379,7 +379,7 @@ function exportProcesses() {
             <td class="job">
               <Tip v-if="row.job" :text="row.job.name">
                 <button type="button" class="entry" @click="go('experiments', row.job.id)">
-                  <FlaskConical :size="15" aria-hidden="true" />
+                  <Flask :size="15" aria-hidden="true" />
                   <span class="truncate">{{ row.job.name || '#' + row.job.id }}</span>
                 </button>
               </Tip>
@@ -409,7 +409,7 @@ function exportProcesses() {
             </template>
             <template v-else>
               <td class="gpu">
-                <button v-if="row.gpu != null" type="button" class="gpu-tag" @click="go('gpu', String(row.gpu))">
+              <button v-if="row.gpu != null" type="button" class="gpu-tag" @click="go('gpu', String(row.gpu) + (row.job ? '?run=' + row.job.id : ''))">
                   GPU {{ row.gpu }}
                 </button>
                 <span v-else>—</span>
@@ -463,7 +463,7 @@ function exportProcesses() {
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 3px #087f9612;
+  flex-shrink:0;
 }
 .metrics {
   display: grid;
@@ -575,9 +575,10 @@ function exportProcesses() {
 }
 .gpu-list {
   display: grid;
-  grid-auto-rows: minmax(32px, 1fr);
+  grid-auto-rows: minmax(32px, 52px);
+  align-content:start;
   flex: 1;
-  max-height: 328px;
+  max-height: 302px;
   margin: 10px -8px -4px;
   overflow-y: auto;
 }

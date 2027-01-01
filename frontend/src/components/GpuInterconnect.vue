@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
-import { Activity, ArrowRight, ArrowUpRight, Info, Network } from 'lucide-vue-next'
+import { Activity, ArrowRight, ArrowUpRight, Info, Network } from '@/icons'
 import { Button } from '@/components/ui/button'
 import Tip from '@/components/Tip.vue'
 import { go, gpus, gpuStatus } from '@/lib/lab'

@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import {
   ChevronDown, CircleArrowUp, CircleCheck, Copy, Download, Gauge, GitBranch,
-  GitCommitHorizontal, Github, LoaderCircle, RefreshCw,
-} from 'lucide-vue-next'
+  Commit, Spinner, Refresh,
+} from '@/icons'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
@@ -113,7 +113,7 @@ async function requestUpdate(action) {
 
 <template>
   <section class="panel system-update" aria-labelledby="system-update-heading">
-    <h2 id="system-update-heading"><RefreshCw :size="16" aria-hidden="true" />系统更新</h2>
+    <h2 id="system-update-heading"><Refresh :size="16" aria-hidden="true" />系统更新</h2>
     <div class="release">
       <div class="branches" aria-label="版本分支">
         <span v-for="item in branches" :key="item" class="branch" :class="{ current: item === branch }">
@@ -124,7 +124,7 @@ async function requestUpdate(action) {
       <div class="caption">
         <span class="muted">当前版本</span>
         <span role="status" :class="{ latest: checked?.hasUpdate === false }">
-          <template v-if="query === 'check'"><LoaderCircle :size="14" class="animate-spin" />正在检查更新…</template>
+          <template v-if="query === 'check'"><Spinner :size="14" class="animate-spin" />正在检查更新…</template>
           <template v-else-if="checked">
             <CircleArrowUp v-if="checked.hasUpdate" :size="14" aria-hidden="true" />
             <CircleCheck v-else :size="14" aria-hidden="true" />{{ checked.message }}
@@ -133,7 +133,7 @@ async function requestUpdate(action) {
       </div>
       <strong class="version">{{ version ? 'v' + version : '—' }}</strong>
       <div class="revision">
-        <code><GitCommitHorizontal :size="16" aria-hidden="true" />{{ commit && commit !== 'unknown' ? commit : '提交未知' }}</code>
+        <code><Commit :size="16" aria-hidden="true" />{{ commit && commit !== 'unknown' ? commit : '提交未知' }}</code>
         <time v-if="commitDate && commitDate !== 'unknown'">{{ commitDate }}</time>
       </div>
       <dl>
@@ -153,7 +153,7 @@ async function requestUpdate(action) {
       <div class="sources" role="group" aria-label="更新来源">
         <button v-for="item in sources" :key="item.id" type="button"
           :aria-pressed="item.id === source.id" :disabled="busy" @click="selectSource(item)">
-          <Github v-if="item.id === 'github'" :size="15" aria-hidden="true" />{{ item.label }}
+          {{ item.label }}
         </button>
       </div>
     </div>
@@ -208,10 +208,10 @@ async function requestUpdate(action) {
 .system-update { display:flex; flex-direction:column; min-width:0; padding:20px; gap:16px; font-size:13px; container-type:inline-size; overflow-wrap:anywhere; }
 h2, .caption, [role=status], .revision, .revision code, dl div, .sources button, .actions, .command { display:flex; align-items:center; }
 .caption, .command, .revision { justify-content:space-between; gap:8px; }
-.caption, code, dl, .hint, .revision, .task, [role=alert] { font-size:12px; }
-.hint, .task, .revision, dt, .branch { color:var(--muted); }
+.caption, code, dl, .revision, .task, [role=alert] { font-size:12px; }
+.task, .revision, dt, .branch { color:var(--muted); }
 h2 { gap:9px; font-size:16px; font-weight:600; letter-spacing:-.02em; }
-.release { background:#f7f8fa; border:1px solid #ebedf0; border-radius:12px; padding:14px 16px; }
+.release { background:#f7f8fa; border:1px solid #ebedf0; border-radius:8px; padding:14px 16px; }
 .branches, .branch { display:flex; align-items:center; gap:6px; font-size:12px; }
 .branches { flex-wrap:wrap; margin-bottom:13px; padding-bottom:12px; border-bottom:1px solid var(--line); gap:6px 20px; }
 .branch code { font-family:inherit; font-size:13px; color:#434b57; font-weight:570; }
@@ -227,10 +227,10 @@ dl { display:grid; grid-template-columns:1.3fr 1fr; margin-top:12px; padding-top
 dl div { gap:4px 10px; flex-wrap:wrap; }
 dl div + div { border-left:1px solid var(--line); padding-left:18px; }
 dd { font-weight:510; }
-.sources { display:grid; grid-template-columns:.85fr 1fr 1fr; padding:4px; gap:2px; margin-top:8px; border-radius:11px; background:var(--soft); }
-.sources button { justify-content:center; gap:6px; height:33px; border-radius:8px; color:var(--muted); font-weight:500; white-space:nowrap; }
+.sources { display:grid; grid-template-columns:.85fr 1fr 1fr; padding:4px; gap:2px; margin-top:8px; border-radius:8px; background:var(--soft); }
+.sources button { justify-content:center; gap:6px; height:33px; border-radius:6px; color:var(--muted); font-weight:500; white-space:nowrap; }
 .sources button:hover:enabled { color:var(--text); }
-.sources button[aria-pressed=true] { color:var(--text); background:white; box-shadow:0 1px 3px #1922331a,0 0 0 1px #19223308; }
+.sources button[aria-pressed=true] { color:var(--text); background:white; box-shadow:var(--shadow); }
 .actions { gap:8px; }
 .actions button:first-child { margin-right:auto; }
 .task { border-top:1px solid var(--line); padding-top:10px; }
@@ -246,7 +246,6 @@ dd { font-weight:510; }
   dl div { gap:3px; flex-direction:column; align-items:flex-start; }
   dl div + div { padding-left:10px; }
   .sources { grid-template-columns:.65fr 1fr 1.06fr; font-size:12px; }
-  .sources svg { display:none; }
   .actions { display:grid; grid-template-columns:.75fr 1fr 1fr; gap:6px; }
   .actions button { padding-inline:3px; font-size:12px; gap:4px; }
   .actions button:first-child { margin-right:0; }

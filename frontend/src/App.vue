@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { Menu, Search, Check, CircleAlert, LoaderCircle } from 'lucide-vue-next'
+import { Menu, Search, Check, CircleAlert, Spinner } from '@/icons'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import Sidebar from './components/Sidebar.vue'
@@ -62,11 +62,15 @@ onUnmounted(() => {
       <aside><Sidebar @search="openSearch" /></aside>
       <header class="mobile-bar">
         <button aria-label="打开导航" @click="drawer=true"><Menu :size="18" /></button>
-        <strong class="truncate">{{ appTitle }} <small>Preview</small></strong>
+        <div class="mobile-brand">
+          <img src="/assets/labpanel.svg" alt="" width="23" height="23">
+          <strong class="truncate">{{ appTitle }}</strong>
+          <small>Preview</small>
+        </div>
         <button aria-label="搜索" @click="openSearch"><Search :size="17" /></button>
       </header>
       <main ref="main">
-        <div v-if="loading" class="loading" role="status"><LoaderCircle class="animate-spin" :size="19" />正在读取监控数据</div>
+        <div v-if="loading" class="loading" role="status"><Spinner class="animate-spin" :size="19" />正在读取监控数据</div>
         <div v-else :key="page" class="view">
           <div v-if="refreshError" class="poll-error" role="alert">
             <CircleAlert :size="15"/> {{ refreshError }}刷新失败，正在重试
@@ -104,7 +108,7 @@ onUnmounted(() => {
 <style scoped>
 .shell { display:grid; grid-template-columns:clamp(202px,16vw,232px) minmax(0,1fr); height:100dvh; max-width:1920px; margin:0 auto; }
 aside { min-height:0; overflow:hidden; }
-main { background:#fff; border:1px solid #e2e4e9; border-radius:23px; box-shadow:0 2px 5px #12223804,0 4px 16px #12223804; margin:9px 9px 9px 0; min-width:0; overflow:auto; }
+main { background:#fff; border:1px solid #e1e4e8; border-radius:16px; margin:9px 9px 9px 0; min-width:0; overflow:auto; }
 .view { min-height:100%; padding:22px; animation:enter-view .2s var(--ease); }
 .mobile-bar { display:none; }
 .loading,.poll-error { display:flex; align-items:center; gap:8px; font-size:13px; }
@@ -123,15 +127,17 @@ main { background:#fff; border:1px solid #e2e4e9; border-radius:23px; box-shadow
   .shell { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
   aside { display:none; }
   .mobile-bar { display:flex; padding:4px 12px; align-items:center; justify-content:space-between; }
+  .mobile-brand { display:flex; gap:7px; align-items:center; min-width:0; }
+  .mobile-brand img,.mobile-brand small,.mobile-bar button { flex-shrink:0; }
   .mobile-bar button { display:grid; place-items:center; width:38px; height:38px; border-radius:12px; }
   .mobile-bar button:hover { background:#e9eaed; }
   .mobile-bar strong { letter-spacing:-.03em; font-size:16px; }
   .mobile-bar small { margin-left:3px; color:var(--muted); font-size:12px; font-weight:450; }
-  main { margin:0 6px 6px; border-radius:19px; }
+  main { margin:0 6px 6px; border-radius:14px; }
   .view { padding:18px; }
 }
 @media(max-width:640px) {
-  main { margin:0; border-radius:16px 16px 0 0; border-bottom:0; border-inline:0; }
+  main { margin:0; border-radius:0; border-bottom:0; border-inline:0; }
   .view { padding:15px 13px 24px; }
 }
 </style>

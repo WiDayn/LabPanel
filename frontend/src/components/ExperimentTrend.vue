@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { Hash } from 'lucide-vue-next'
+import { Hash } from '@/icons'
 import ProgressLine from './ProgressLine.vue'
 
 const props = defineProps({
@@ -61,18 +61,17 @@ const percent = computed(() => {
 .compact .progress-line { flex:1; min-width:0; }
 .compact > span:last-child { font-size:12px; font-weight:520; flex:none; }
 .stage-progress {
-  min-width:0; min-height:186px; display:flex; flex-direction:column; justify-content:center;
-  padding:clamp(16px,3.5cqw,26px); border-radius:12px; border:1px solid #e2e9ed;
-  background:radial-gradient(ellipse at 100% 5%,#fcf1e9,transparent 53%),
-    radial-gradient(ellipse at 0 100%,#edeafa,transparent 60%),linear-gradient(130deg,#f8f9fd,#eff9fa);
+  min-width:0; min-height:178px; display:flex; flex-direction:column;
+  padding:clamp(15px,3cqw,23px); border-radius:8px;
+  background:color-mix(in srgb,var(--stage-color) 5%,white);
   overflow-wrap:anywhere; container-type:inline-size;
 }
 header,.reading,.uncounted span { display:flex; align-items:center; gap:8px; }
 header,.reading { justify-content:space-between; }
 header { color:#5b6270; font-size:12px; font-weight:500; }
-.step { background:#ffffffbf; border:1px solid #1721320d; border-radius:20px; padding:2px 9px; }
+.step { color:var(--status-ink); font-weight:550; }
 h3 { font-size:clamp(16px,5.5cqw,21px); letter-spacing:-.02em; margin-top:6px; }
-.reading,.uncounted { margin-top:clamp(14px,6cqw,30px); }
+.reading,.uncounted { margin-top:auto; padding-top:20px; }
 .reading { flex-wrap:wrap; align-items:baseline; }
 strong { font-size:clamp(32px,12cqw,46px); font-weight:520; letter-spacing:-.055em; line-height:1.14; }
 strong small { font-size:.62em; margin-left:3px; }
@@ -80,6 +79,5 @@ strong small { font-size:.62em; margin-left:3px; }
 .uncounted strong { font-size:clamp(24px,9cqw,36px); letter-spacing:-.035em; }
 .uncounted span { margin-top:10px; gap:6px; }
 .track { margin:18px 3px 6px; height:7px; border-radius:20px; background:#374b6817; }
-.track span { position:relative; display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,#9896d2,var(--stage-color)); transition:width .35s var(--ease); }
-.track span::after { content:''; position:absolute; right:0; top:50%; transform:translate(50%,-50%); width:13px; height:13px; border:3px solid var(--stage-color); border-radius:50%; background:#fff; box-shadow:0 0 0 4px color-mix(in srgb,var(--stage-color) 13%,transparent); }
+.track span { display:block; height:100%; border-radius:inherit; background:var(--stage-color); transition:width .3s var(--ease); }
 </style>

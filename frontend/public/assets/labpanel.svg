@@ -1,0 +1,7 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs><clipPath id="labpanel-clip"><rect width="1024" height="1024" rx="234"/></clipPath></defs>
+<g clip-path="url(#labpanel-clip)"><rect width="1024" height="1024" fill="#101D26"/>
+<path fill="#FFFFFF" d="M174 296 Q174 262 204 247 L355 171 Q379 159 379 187 V588 Q379 603 394 611 L698 763 Q722 775 698 787 L546 863 Q512 880 478 863 L204 726 Q174 711 174 677 Z"/>
+<path fill="#FFFFFF" d="M454 349 Q454 323 478 311 L826 137 Q850 125 850 153 V349 Q850 375 826 387 L478 561 Q454 573 454 545 Z"/>
+<path fill="#40DED1" d="M574 604 L824 479 Q850 466 850 495 V737 Q850 766 824 753 L574 628 Q550 616 574 604 Z"/></g>
+</svg>

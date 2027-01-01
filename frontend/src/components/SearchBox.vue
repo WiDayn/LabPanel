@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
-import { Search, Boxes, Cpu, Gpu, FlaskConical, CornerDownLeft, Settings2 } from 'lucide-vue-next'
+import { Search, Layers, ServerRack, Gpu, Flask, ReturnKey, Settings } from '@/icons'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { containers, go, gpus, jobs, statusLabel, gpuProcesses } from '@/lib/lab'
 
@@ -11,19 +11,19 @@ const list = ref(null)
 const results = computed(() => {
   const term = query.value.trim().toLowerCase()
   const items = [
-    ...jobs.value.map(j => ({ name:j.name, meta:j.container + ' · ' + statusLabel[j.status], icon:FlaskConical,
+    ...jobs.value.map(j => ({ name:j.name, meta:j.container + ' · ' + statusLabel[j.status], icon:Flask,
       page:'experiments', id:j.id, keywords:[j.dir, j.note, j.stage, ...j.processes.flatMap(p=>[p.pid,p.hostPid,p.name])].join(' ') })),
-    ...containers.value.map(c => ({ name:c.name, meta:'LXC · '+c.ip, icon:Boxes, page:'containers', id:c.name })),
+    ...containers.value.map(c => ({ name:c.name, meta:'LXC · '+c.ip, icon:Layers, page:'containers', id:c.name })),
     ...gpus.value.map(g => ({ name:'GPU '+g.index, meta:g.name+(g.util==null?'':' · '+g.util+'%'), icon:Gpu, page:'gpu', id:String(g.index) })),
     ...gpuProcesses.value.filter(p=>!p.job).map(p=>({
       name:p.name+' · '+p.hostPid,meta:'GPU '+p.gpu+' · '+p.owner,icon:Gpu,page:'gpu',
       id:String(p.gpu),row:p.hostPid,keywords:[p.user,p.group].join(' '),
     })),
-    {name:'整机概览',meta:'进程监控',page:'overview',icon:Cpu},
+    {name:'整机概览',meta:'进程监控',page:'overview',icon:ServerRack},
     {name:'显卡监控',meta:'GPU',page:'gpu',icon:Gpu},
-    {name:'实验看板',meta:'',page:'experiments',icon:FlaskConical},
-    {name:'LXC 容器',meta:'',page:'containers',icon:Boxes},
-    {name:'系统设置',meta:'',page:'settings',icon:Settings2,keywords:'系统标题 实验上报 管理员账号 密码 系统更新'},
+    {name:'实验看板',meta:'',page:'experiments',icon:Flask},
+    {name:'LXC 容器',meta:'',page:'containers',icon:Layers},
+    {name:'系统设置',meta:'',page:'settings',icon:Settings,keywords:'系统标题 实验上报 管理员账号 密码 系统更新'},
     {name:'显卡互连',meta:'GPU 拓扑',page:'gpu',id:'interconnect',icon:Gpu,keywords:'PCIe P2P NVLink'}
   ]
   return items.filter(item => [item.name,item.meta,item.keywords].join(' ').toLowerCase().includes(term))
@@ -63,7 +63,7 @@ function select(item) {
           <component :is="item.icon" :size="16" />
           <span class="truncate">{{ item.name }}</span>
           <small class="truncate">{{ item.meta }}</small>
-          <CornerDownLeft v-if="cursor===i" :size="14" />
+          <ReturnKey v-if="cursor===i" :size="14" />
         </button>
         <p v-if="!results.length">没有匹配的结果</p>
       </div>

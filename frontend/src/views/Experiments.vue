@@ -1,9 +1,9 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import {
-  ArrowLeft, ChevronRight, Copy, Eye, FileCode2, FlaskConical, Inbox, LoaderCircle,
-  Search, SlidersHorizontal, X,
-} from 'lucide-vue-next'
+  ArrowLeft, ChevronRight, Copy, Eye, CodeDocument, Flask, Inbox, Spinner,
+  Search, Sliders, X,
+} from '@/icons'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -16,7 +16,7 @@ import { api } from '@/lib/api'
 import { copyText } from '@/lib/copy'
 import {
   go, jobs, navigation, refreshError, reporting, reportStatus, reportUrl,
-  running, statusLabel, target,
+  statusLabel, target,
 } from '@/lib/lab'
 
 const errors = computed(() => refreshError.value.split('、'))
@@ -57,11 +57,16 @@ const filterOpen = ref(false)
 const container = ref('*')
 const state = ref('*')
 const query = ref('')
-const group = ref(running.value.length ? 'running' : 'all')
+const group = ref('all')
 const queue = ref(null)
 const detail = ref(null)
 const label = job => job.state || statusLabel[job.status]
 const active = job => ['running', 'stale'].includes(job.status)
+function deviceText(job) {
+  const indices = job.gpus.map(card => card.index)
+  if (!indices.length) return ''
+  return indices.length > 3 ? indices.length + ' 张 GPU' : 'GPU ' + indices.join(', ')
+}
 const term = computed(() => query.value.trim().toLowerCase())
 function choices(all, field) {
   return [{ value: '*', label: all }, ...Array.from(new Set(jobs.value.map(field).filter(Boolean)), value => ({ value, label: value }))]
@@ -77,10 +82,12 @@ function matches(job) {
 }
 const groups = computed(() => {
   const all = jobs.value.filter(matches)
+  const live = all.filter(active)
+  const finished = all.filter(job => !active(job))
   return [
-    { id: 'running', label: '进行中', list: all.filter(active) },
-    { id: 'ended', label: '已结束', list: all.filter(job => !active(job)) },
-    { id: 'all', label: '全部', list: all },
+    { id: 'all', label: '全部', list: [...live, ...finished] },
+    { id: 'running', label: '进行中', list: live },
+    { id: 'ended', label: '已结束', list: finished },
   ]
 })
 const visible = computed(() => groups.value.find(item => item.id === group.value).list)
@@ -138,7 +145,7 @@ function openJob(id) {
         </button>
       </div>
       <div class="tools">
-        <Button variant="outline" @click="showReference('Skill')"><FileCode2 />查看 Skill</Button>
+        <Button variant="outline" @click="showReference('Skill')"><CodeDocument />查看 Skill</Button>
         <div class="split">
           <Button :disabled="!prompt" @click="copyText(prompt,'Prompt')"><Copy />复制 Prompt</Button>
           <Tip text="查看 Prompt">
@@ -148,18 +155,14 @@ function openJob(id) {
       </div>
     </header>
 
-    <section v-if="!jobs.length && loadFailed" class="empty welcome panel">
+    <section v-if="!jobs.length && loadFailed" class="empty welcome panel" role="status">
       <Inbox :size="24" /><h2>暂时无法读取实验</h2>
-      <p>连接恢复后，实验列表会自动更新。</p>
     </section>
     <section v-else-if="!jobs.length" class="empty welcome panel">
-      <span class="glyph"><FlaskConical :size="26" /></span>
+      <span class="glyph"><Flask :size="26" /></span>
       <h2>{{ reporting ? '等待容器注册实验' : '暂无实验记录' }}</h2>
-      <p v-if="reportState.ready">将 Prompt 交给实验容器内的 Agent。注册后，阶段进度和关联进程会自动显示在这里。</p>
-      <p v-else-if="reportStatus.enabled === false">在系统设置中开启实验上报，然后从实验所在的容器注册任务。</p>
-      <p v-else>请在系统设置中检查上报服务。容器注册实验后，看板会自动更新。</p>
-      <Button v-if="reportState.ready" variant="outline" @click="showReference('Prompt')">查看接入 Prompt <ChevronRight /></Button>
-      <Button v-else variant="outline" @click="go('settings')">前往系统设置 <ChevronRight /></Button>
+      <p v-if="reportState.ready">复制 Prompt，交给实验容器里的 Agent 注册任务。</p>
+      <Button v-else variant="outline" @click="go('settings')">检查上报设置 <ChevronRight /></Button>
     </section>
     <div v-else class="workspace">
       <section class="collection" aria-label="实验列表">
@@ -173,7 +176,7 @@ function openJob(id) {
           <Popover v-model:open="filterOpen">
             <PopoverTrigger as-child>
               <Button class="filter" variant="outline" aria-label="筛选容器和实验状态" :class="{filtered:filterCount}">
-                <SlidersHorizontal />筛选<span v-if="filterCount">{{ filterCount }}</span>
+                <Sliders />筛选<span v-if="filterCount">{{ filterCount }}</span>
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" class="grid w-64 gap-3">
@@ -195,15 +198,19 @@ function openJob(id) {
           </button>
         </div>
         <div ref="queue" class="queue">
-          <button v-for="j in visible" :key="j.id" class="job" :class="[j.color,j.status]"
+          <button v-for="j in visible" :key="j.id" class="job" :class="j.status"
             :aria-pressed="j.id===selected?.id" @click="openJob(j.id)">
-            <span class="monogram">{{ j.initials }}</span>
             <span class="job-info">
-              <span class="job-title"><strong class="truncate">{{ j.name }}</strong><span>{{ label(j) }}</span></span>
+              <span class="job-title">
+                <small>#{{ j.id }}</small>
+                <Tip :text="j.name"><strong class="truncate">{{ j.name }}</strong></Tip>
+                <span>{{ label(j) }}</span>
+              </span>
               <span class="job-sub">
                 <span class="truncate">{{ j.container }}</span>
-                <i>·</i><span v-if="j.step">{{ j.step }}<template v-if="j.total">/{{ j.total }}</template></span>
+                <i v-if="j.container && (j.stage || j.step)">·</i><span v-if="j.step">Step {{ j.step }}<template v-if="j.total">/{{ j.total }}</template></span>
                 <span class="truncate">{{ j.stage }}</span>
+                <span v-if="j.gpus.length" class="device">{{ deviceText(j) }}</span>
               </span>
               <ExperimentTrend class="job-bottom" compact :job="j" />
             </span>
@@ -222,7 +229,7 @@ function openJob(id) {
           <Button size="sm" variant="outline" @click="resetFilters">查看全部</Button>
         </div>
         <div v-else class="empty panel">
-          <FlaskConical :size="24" />调整筛选条件后查看实验详情
+          <Flask :size="24" />调整筛选条件后查看实验详情
         </div>
       </div>
     </div>
@@ -232,7 +239,7 @@ function openJob(id) {
         <DialogTitle>{{ reference === 'Skill' ? 'SKILL.md' : '接入 Prompt' }}</DialogTitle>
         <DialogDescription>在实验所在的容器内直连上报服务。{{ reportState.text }}。</DialogDescription>
         <div v-if="reference === 'Skill' && fetching" role="status" class="flex items-center gap-2 muted">
-          <LoaderCircle :size="16" class="animate-spin" />正在读取接入规范…
+          <Spinner :size="16" class="animate-spin" />正在读取接入规范…
         </div>
         <div v-else-if="reference === 'Skill' && skillError" role="alert" class="skill-error">
           {{ skillError }}<Button size="sm" variant="outline" @click="showReference('Skill')">重试</Button>
@@ -254,15 +261,15 @@ function openJob(id) {
 .page-title,.report,.tools,.split,.search-tools,.tabs,.job,.job-title,.job-sub,.skill-error { display:flex; align-items:center; }
 .page-title { gap:15px; }
 .report { gap:7px; color:#946110; font-size:12px; }
-.report i { width:6px; height:6px; border-radius:50%; background:currentColor; box-shadow:0 0 0 3px #c38b271c; }
+.report i { width:6px; height:6px; border-radius:50%; background:currentColor;  }
 .report.ready { color:var(--muted); }
-.report.ready i { background:#22a276; box-shadow:0 0 0 3px #23aa7c1c; }
+.report.ready i { background:#22a276;  }
 .report:hover { color:var(--accent); }
 .report svg { margin-left:-4px; }
 .tools { gap:10px; }
-.split { border-radius:30px; background:#1f2024; box-shadow:0 1px 3px #20212415; }
-.split [data-slot=button]:first-child { border-radius:30px 0 0 30px; border-right:none; box-shadow:none; padding-inline:15px 12px; }
-.split [data-slot=button][data-size=icon] { border-radius:0 30px 30px 0; height:36px; width:36px; box-shadow:none; border-left-color:#ffffff36; padding-right:2px; }
+.split { border-radius:var(--control-radius); box-shadow:var(--shadow); }
+.split [data-slot=button]:first-child { border-radius:8px 0 0 8px; border-right:none; box-shadow:none; padding-inline:15px 12px; }
+.split [data-slot=button][data-size=icon] { border-radius:0 8px 8px 0; height:36px; width:36px; box-shadow:none; border-left-color:#ffffff36; padding-right:2px; }
 .split [data-slot=button]:focus-visible { z-index:1; }
 .workspace { display:grid; grid-template-columns:clamp(300px,36%,466px) minmax(0,1fr); gap:18px; }
 .collection { display:grid; grid-template-rows:36px 36px minmax(0,1fr); gap:12px; height:var(--available); min-width:0; }
@@ -271,44 +278,40 @@ function openJob(id) {
 .search > svg,.search button { position:absolute; top:50%; translate:0 -50%; }
 .search > svg { left:12px; pointer-events:none; }
 .search button { right:5px; }
-.search [data-slot=input] { border-radius:24px; padding-inline:34px 31px; color:var(--text); font-size:13px; }
+.search [data-slot=input] { padding-inline:34px 31px; color:var(--text); font-size:13px; }
 .filter.filtered { background:var(--mint); color:var(--accent); border-color:#acd3dc; }
-.tabs { position:relative; background:#f1f2f5; border:1px solid #e5e6ea; border-radius:24px; padding:2px; isolation:isolate; }
-.tabs > span { position:absolute; width:calc((100% - 4px)/3); height:calc(100% - 4px); z-index:-1; background:#fff; border-radius:19px; box-shadow:0 1px 4px #19263513, 0 0 0 1px #1526350a; transition:transform .25s var(--ease); }
-.tabs button { width:33.333%; height:100%; font-size:13px; color:#555b63; border-radius:18px; display:flex; align-items:center; justify-content:center; gap:6px; }
+.tabs { position:relative; background:#f1f2f5; border:1px solid #e5e6ea; border-radius:9px; padding:2px; isolation:isolate; }
+.tabs > span { position:absolute; width:calc((100% - 4px)/3); height:calc(100% - 4px); z-index:-1; background:#fff; border-radius:7px; box-shadow:var(--shadow); transition:transform .25s var(--ease); }
+.tabs button { width:33.333%; height:100%; font-size:13px; color:#555b63; border-radius:7px; display:flex; align-items:center; justify-content:center; gap:6px; }
 .tabs button[aria-pressed=true] { color:#181a1e; font-weight:560; }
 .tabs button[aria-pressed=true] span { color:var(--accent); }
 .tabs button span { font-size:12px; }
-.queue { display:flex; flex-direction:column; background:#f4f5f7; border-radius:17px; border:1px solid #e4e6eb; min-height:0; padding:3px; overflow:auto; }
-.job { gap:12px; flex-shrink:0; border-radius:14px; position:relative; border:1px solid transparent; text-align:left; padding:clamp(8px,4.3vh - 24px,23px) 15px; align-items:flex-start; min-height:calc((var(--available) - 115px)/6); --fill:#879dab; --track:#e1e5e9; }
+.queue { display:flex; flex-direction:column; background:#fafbfc; border-radius:10px; border:1px solid var(--line); min-height:0; max-height:100%; align-self:start; overflow:auto; }
+.job { gap:12px; flex-shrink:0; position:relative; border:1px solid transparent; text-align:left; padding:13px 15px; align-items:flex-start; --fill:#879dab; --track:#e1e5e9; }
+.job:focus-visible { outline-offset:-3px; }
 .job:not(:first-child)::before { content:''; position:absolute; left:16px; right:16px; top:-1px; height:1px; background:#e7e9ed; }
 .job:hover { background:#ffffff90; }
-.job[aria-pressed=true] { background:white; border-color:#acd3dc; box-shadow:0 0 0 2px #3aa3b010,0 5px 15px #1b657c0c; z-index:1; --track:#dcedf1; }
+.job[aria-pressed=true] { background:#eef8fa; box-shadow:inset 3px 0 var(--accent); z-index:1; --track:#d8e9ed; }
 .job[aria-pressed=true]::before,.job[aria-pressed=true]+.job::before { display:none; }
-.monogram { width:33px; height:33px; flex:none; display:grid; place-items:center; font-weight:590; font-size:11.5px; letter-spacing:-.015em; border-radius:50%; background:var(--wash); color:var(--ink); margin-top:clamp(0px,1.5vh - 10px,9px); }
-.cyan { --wash:#dcf3f7; --ink:#186879; }
-.amber { --wash:#fbead9; --ink:#8d5024; }
-.violet { --wash:#eae5f9; --ink:#68528d; }
-.blue { --wash:#e2eafb; --ink:#405f94; }
-.green { --wash:#dff1e5; --ink:#316a4d; }
-.rose { --wash:#fae5e9; --ink:#8f4c61; }
 .job-info { display:flex; flex-direction:column; min-width:0; flex:1; align-self:stretch; justify-content:center; }
-.job-title { justify-content:space-between; gap:8px; }
+.job-title { gap:7px; }
+.job-title small { color:var(--muted); font-size:12px; }
 .job-title strong { font-weight:560; font-size:14px; letter-spacing:-.025em; }
-.job-title > span { font-size:12px; color:var(--state-ink,#555e6a); flex-shrink:0; }
+.job-title > span { margin-left:auto; font-size:12px; color:var(--state-ink,#555e6a); flex-shrink:0; }
 .job.running { --state-ink:var(--accent); --fill:var(--teal); }
 .job.failed { --state-ink:var(--danger); --fill:#d9878d; }
 .job.done { --state-ink:var(--green); --fill:#60ac90; }
 .job.stale { --state-ink:#946110; --fill:#d6a457; }
 .job-sub { font-size:12px; color:#626a76; gap:6px; margin-top:3px; white-space:nowrap; }
 .job-sub i { font-style:normal; }
-.job-sub > span:first-child { max-width:45%; }
+.job-sub > span:first-child { max-width:42%; }
+.job-sub .device { margin-left:auto; font-size:11.5px; }
 .job-bottom { margin-top:clamp(6px,3.3vh - 18px,16px); font-size:11.5px; color:#606875; }
 .job[aria-pressed=true] .job-bottom { color:var(--state-ink,#555e6a); }
 .inspector { min-width:0; outline:none; }
 .empty { min-height:240px; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; color:var(--muted); }
-.welcome { min-height:clamp(350px,64dvh,710px); gap:14px; padding:24px; text-align:center; }
-.welcome .glyph { height:54px; width:54px; justify-content:center; color:var(--accent); background:var(--mint); border-radius:18px; }
+.welcome { min-height:200px; height:auto; gap:10px; padding:28px; align-items:flex-start; }
+.welcome .glyph { height:36px; color:var(--accent); }
 .welcome h2 { color:var(--text); font-size:18px; letter-spacing:-.02em; }
 .welcome p { max-width:26em; line-height:1.8; text-wrap:balance; }
 .welcome button { margin-top:6px; }
@@ -318,7 +321,6 @@ function openJob(id) {
 @container (width < 940px) {
   .workspace { gap:12px; grid-template-columns:minmax(280px,35%) minmax(0,1fr); }
   .job { gap:8px; padding-inline:10px; }
-  .monogram { width:29px; height:29px; font-size:10.5px; }
   .job-title strong { font-size:13px; }
 }
 @container (width < 790px) {

@@ -1,6 +1,6 @@
 {
   "name": "labpanel-frontend",
-  "version": "2.0.0-preview.1",
+  "version": "2.0.0-preview.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,7 +13,6 @@
     "@vueuse/core": "^14.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "lucide-vue-next": "^0.562.0",
     "reka-ui": "^2.6.0",
     "tailwind-merge": "^3.4.0",
     "vue": "^3.5.24"

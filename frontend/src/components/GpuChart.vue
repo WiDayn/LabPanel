@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, useId, watch } from 'vue'
-import { Eye, EyeOff } from 'lucide-vue-next'
+import { Eye, EyeOff } from '@/icons'
 import { alignSeries, formatReading, ownerSeries, sumValues, trace, validLimit } from '@/lib/telemetry'
 import { clock } from '@/lib/lab'
 
@@ -40,12 +40,13 @@ function timeLabel(time, detailed=false) {
   const d = new Date(time)
   const date = (d.getMonth()+1) + '/' + d.getDate()
   if (detailed) return date + ' ' + clock(time, true)
-  return props.hours === 24 ? clock(time) : date
+  if (props.hours === 24) return time === domain.value.start || time === domain.value.end ? date : clock(time)
+  return date
 }
 
 const aligned = computed(() => {
   const rows = owners.value ? breakdown.value : scope.value.map(({gpu, color, points}) => ({
-    id: gpu.uuid || 'gpu-' + gpu.index, name: 'GPU ' + gpu.index, color, points,
+    id: gpu.uuid || 'gpu-' + gpu.index, name: 'GPU ' + gpu.index, color, points, current:gpu[props.metric.id],
   }))
   const { start, end } = domain.value
   const { times, lines } = alignSeries(rows, props.metric, start, end)
@@ -59,6 +60,12 @@ const aligned = computed(() => {
 })
 const times = computed(() => aligned.value.times)
 const series = computed(() => aligned.value.lines)
+function latestReading(row) {
+  if (owners.value) return row.values.at(-1)
+  if (!row.sum) return row.current
+  const values = scope.value.map(({gpu}) => gpu[props.metric.id])
+  return values.every(Number.isFinite) ? values.reduce((a,b)=>a+b,0) : null
+}
 const visible = computed(() => series.value.filter(row => !hidden.value.get(key.value)?.has(row.id)))
 const hasSamples = computed(() => visible.value.some(row => row.values.some(Number.isFinite)))
 const hasScale = computed(() => visible.value.some(row => row.sum && row.values.some(Number.isFinite)))
@@ -106,13 +113,13 @@ const xLabels = computed(() => Number.isFinite(domain.value.start)
   ? Array.from({length:7}, (_,i) => timeLabel(domain.value.start + i * domain.value.span / 6)) : [])
 const average = values => values.length ? values.reduce((a,b) => a+b, 0) / values.length : null
 const summary = computed(() => {
-  const primary = visible.value.filter(row => !row.sum && row.values.some(Number.isFinite))
+  const primary = visible.value.filter(row => !row.sum)
   const rows = props.selected ? primary.slice(0,1) : (primary.length ? primary : visible.value)
   const values = rows.flatMap(row => row.values.filter(Number.isFinite))
   return {
-    name: rows.length === 1 ? rows[0].name : (props.grouped ? '本组均值' : '均值'),
+    name: rows.length === 1 ? rows[0].name : (props.grouped ? '本组当前均值' : '当前均值'),
     average: average(values), peak: values.length ? Math.max(...values) : null,
-    latest: average(rows.map(row => row.values.at(-1)).filter(Number.isFinite)),
+    latest: average(rows.map(latestReading).filter(Number.isFinite)),
   }
 })
 watch([key, () => props.hours], () => {
@@ -211,7 +218,7 @@ function move(event) {
         @click="toggle(row.id)" @pointerenter="emphasis=hidden.get(key)?.has(row.id)?null:row.id" @pointerleave="emphasis=null"
         @focus="emphasis=hidden.get(key)?.has(row.id)?null:row.id" @blur="emphasis=null">
         <i :style="{background:row.color}" :class="{sum:row.sum || row.aggregate}"></i>
-        <span class="line-name">{{ row.name }}{{ row.sum && hasScale ? ' · 右轴' : '' }}</span><span>{{ format(row.values.at(-1)) }}</span>
+        <span class="line-name">{{ row.name }}{{ row.sum && hasScale ? ' · 右轴' : '' }}</span><span>{{ format(latestReading(row)) }}</span>
       </button>
       <button v-if="series.length>1" class="toggle" @click="visible.length ? hidden.set(key,new Set(series.map(s=>s.id))) : hidden.delete(key)">
         <component :is="visible.length?EyeOff:Eye" :size="14" />{{ visible.length?'全部隐藏':'全部显示' }}
@@ -260,14 +267,14 @@ function move(event) {
 .axis span:last-child { transform:translateX(-100%); }
 .legend { gap:6px 8px; flex-wrap:wrap; max-height:180px; overflow:auto; }
 .legend button:focus-visible { outline-offset:-2px; }
-.legend button { gap:6px; border-radius:8px; font-size:12px; padding:6px 8px; background:#f5f6f8; font-weight:490; }
+.legend button { gap:6px; border-radius:5px; font-size:12px; padding:6px 8px; background:#f5f6f8; font-weight:490; }
 .legend button:hover { background:#e9edf2; }
 .legend button[aria-pressed=false] { text-decoration:line-through; color:var(--muted); background:white; }
 .legend i,.reading i { display:inline-block; width:8px; height:8px; flex-shrink:0; border-radius:50%; }
 .legend i.sum { width:12px; height:2px; border-radius:0; clip-path:polygon(0 0,40% 0,40% 100%,60% 100%,60% 0,100% 0,100% 100%,0 100%); }
 .legend span { color:#59616b; font-weight:430; }
 .legend .toggle { margin-left:auto; background:transparent; color:var(--muted); }
-.reading { position:absolute; z-index:1; pointer-events:none; width:162px; top:48%; transform:translate(-50%,-50%); padding:10px 11px; border:1px solid var(--line); border-radius:13px; font-size:11.5px; background:#fffffff5; box-shadow:0 4px 18px #26374a18; }
+.reading { position:absolute; z-index:1; pointer-events:none; width:162px; top:48%; transform:translate(-50%,-50%); padding:10px 11px; border:1px solid var(--line); border-radius:9px; font-size:11.5px; background:white; box-shadow:0 3px 14px #26374a14; }
 .reading time { display:block; color:var(--muted); margin-bottom:6px; }
 .reading div { gap:6px; margin-top:2px; }
 .reading b { margin-left:auto; font-weight:560; white-space:nowrap; }
@@ -279,12 +286,13 @@ function move(event) {
   .stage { margin-left:54px; height:225px; }
   .stage.dual { margin-inline:54px 62px; }
   .axis span:nth-child(even) { display:none; }
+  .axis span { font-size:10px; }
   .latest strong { font-size:28px; }
   .stats { gap:5px 12px; }
   .guide span { font-size:10px; right:calc(100% + 5px); }
   .guide .sum-label { left:calc(100% + 5px); }
   .legend { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .legend button { justify-content:center; font-size:11px; gap:4px; padding-inline:4px; }
+  .legend button { justify-content:flex-start; font-size:11px; gap:4px; padding-inline:4px; }
   .legend .toggle { margin-left:0; }
   .legend button { min-width:0; flex-wrap:wrap; }
   .stage .reading { max-width:calc(100% + 54px); }

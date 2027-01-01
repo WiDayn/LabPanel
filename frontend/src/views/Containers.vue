@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   ArrowLeft, ArrowUpRight, Box, ChevronRight, Copy, Cpu, HardDrive,
-  LockKeyhole, MemoryStick, Microchip, Play, Power, Search, X,
-} from 'lucide-vue-next'
+  Lock, MemoryStick, Gpu, Play, Power, Search, X,
+} from '@/icons'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -192,8 +192,8 @@ async function confirmChange() {
             ref="searchInput"
             v-model="query"
             type="search"
-            placeholder="搜索名称、IP 或镜像"
-            aria-label="搜索容器名称、IP 或镜像"
+            placeholder="搜索名称或 IP"
+            aria-label="搜索容器名称或 IP"
           />
           <Button v-if="query" type="button" variant="ghost" size="icon" aria-label="清空搜索" @click="clearSearch">
             <X aria-hidden="true" />
@@ -267,7 +267,7 @@ async function confirmChange() {
             <Button type="button" size="sm" :variant="running || stopReason ? 'outline' : 'default'"
               :disabled="!!stopReason || busy" :aria-describedby="stopReason ? 'action-reason' : undefined"
               aria-haspopup="dialog" @click="requestChange">
-              <LockKeyhole v-if="stopReason" aria-hidden="true" />
+              <Lock v-if="stopReason" aria-hidden="true" />
               <Power v-else-if="running" aria-hidden="true" />
               <Play v-else aria-hidden="true" />
               {{ running ? '停止' : selected.status === 'stopped' ? '启动' : '不可操作' }}
@@ -314,7 +314,7 @@ async function confirmChange() {
               type="button"
               @click="go('gpu', String(gpu.index))"
             >
-              <Microchip :size="16" aria-hidden="true" />
+              <Gpu :size="16" aria-hidden="true" />
               GPU {{ gpu.index }}
               <span class="truncate muted">{{ gpu.name }}</span>
               <span class="gpu-memory"><span class="sr-only">显存</span>{{ formatSize(gpu.used) }}</span>
@@ -661,7 +661,7 @@ async function confirmChange() {
 .metadata dt, .resource-line svg, .link-row svg { color: var(--muted); }
 .metadata dd { text-align: right; overflow-wrap: anywhere; }
 .ip { gap: 3px; justify-content: flex-end; }
-.ip button { color: var(--muted); margin: -4px -8px -4px 0; }
+.ip button { color: var(--muted); margin-block:-4px; }
 .section-head { justify-content: space-between; }
 .section-head button { margin: -5px -9px -5px 0; color: var(--muted); }
 .section-head button:hover, .ip button:hover { color: var(--text); }

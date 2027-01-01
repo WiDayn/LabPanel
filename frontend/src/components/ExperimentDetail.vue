@@ -1,20 +1,26 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import {
-  ArrowUpRight, Box, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Folder, Gpu,
+  ArrowUpRight, Box, Check, ChevronDown, ChevronRight, Clock, Copy, FileText, Folder, Gpu,
   Pencil, Timer, X,
-} from 'lucide-vue-next'
+} from '@/icons'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { containers, duration, go, gpus, now, statusLabel, toast, updateNote } from '@/lib/lab'
 import { copyText } from '@/lib/copy'
+import { cardColor, formatMemory } from '@/lib/telemetry'
 import ExperimentTrend from './ExperimentTrend.vue'
 
 const props = defineProps({ job: { type: Object, required: true } })
 const emit = defineEmits(['edit'])
 const live = computed(() => ['running', 'stale'].includes(props.job.status))
 const exited = computed(() => props.job.status === 'exited' || props.job.state === '已退出')
+const memoryTotal = computed(() => {
+  const cards = props.job.gpus
+  if (!cards.length || cards.some(card => !Number.isFinite(card.usedMemoryMiB))) return props.job.memory || '—'
+  return formatMemory(cards.reduce((sum,card) => sum + card.usedMemoryMiB,0)/1024)
+})
 const hasContainer = computed(() => containers.value.some(c => c.name === props.job.container))
 const paths = computed(() => [
   ['工作目录', props.job.cwd || props.job.dir],
@@ -50,12 +56,20 @@ const estimate = computed(() => {
 })
 
 const phaseList = ref(null)
-watch(() => props.job.step, async () => {
-  await nextTick()
+function revealPhase() {
   const list = phaseList.value
   const current = list?.querySelector('[aria-current="step"]')
-  if (current) list.scrollTop = current.offsetTop - (list.clientHeight - current.offsetHeight) / 2
-}, { immediate: true })
+  if (current && list.clientHeight) list.scrollTop = current.offsetTop - (list.clientHeight - current.offsetHeight) / 2
+}
+watch(() => props.job.step, revealPhase, {flush:'post'})
+watch(phaseList, (list, _, onCleanup) => {
+  if (!list) return
+  // A narrow list view keeps the inspector mounted but hidden. Position the
+  // current step once the list has a real height, also after a breakpoint change.
+  const observer = new ResizeObserver(revealPhase)
+  observer.observe(list)
+  onCleanup(() => observer.disconnect())
+}, {flush:'post'})
 
 // The service reports a card total for all bound workers. A worker can also span cards.
 const workers = computed(() => new Map(props.job.processes.map(p => [p.hostPid, p])))
@@ -173,7 +187,7 @@ async function save() {
         <dd>{{ elapsed }}</dd>
       </div>
       <div>
-        <dt><Clock3 :size="14" />{{ live ? (estimate?.label || '预计完成') : '结束时间' }}</dt>
+        <dt><Clock :size="14" />{{ live ? (estimate?.label || '预计完成') : '结束时间' }}</dt>
         <dd v-if="estimate" class="time">
           <time>{{ timestamp(estimate.time) }}</time>
           <small>剩余 {{ duration(estimate.time - serverNow) }}</small>
@@ -183,7 +197,7 @@ async function save() {
       </div>
       <div>
         <dt><Gpu :size="15" />{{ live ? '显存占用' : '显存快照' }}</dt>
-        <dd>{{ job.memory || '—' }}</dd>
+        <dd>{{ memoryTotal }}</dd>
       </div>
     </dl>
     <section class="panel processes">
@@ -199,7 +213,7 @@ async function save() {
             <tr v-for="(process, n) in row.processes" :key="process.hostPid">
               <td v-if="!n" :rowspan="row.processes.length">
                 <button v-if="canLink(row.gpu)" class="text-link card-link" @click="go('gpu',row.gpu+'?run='+job.id)">
-                  <i></i>GPU {{ row.gpu }}<ChevronRight :size="12" />
+                  <i :style="{ background:cardColor(row.gpu) }"></i>GPU {{ row.gpu }}<ChevronRight :size="12" />
                 </button>
                 <span v-else-if="row.gpu != null">GPU {{ row.gpu }}</span>
                 <span v-else class="muted">{{ !job.gpus?.length ? job.gpu || '—' : '—' }}</span>
@@ -236,12 +250,12 @@ async function save() {
 </template>
 
 <style scoped>
-.detail { --stage-color:#1595ac; --status-ink:#08798d; display:flex; flex-direction:column; gap:13px; min-width:0; min-height:var(--available); animation:enter-view .2s var(--ease); container-type:inline-size; }
+.detail { --stage-color:#1595ac; --status-ink:#08798d; display:flex; flex-direction:column; gap:12px; min-width:0; animation:enter-view .2s var(--ease); container-type:inline-size; }
 .done { --stage-color:#25936a; --status-ink:var(--green); }
 .failed { --stage-color:#c24750; --status-ink:var(--danger); }
 .stale { --stage-color:#c38b27; --status-ink:#925e0b; }
 .cancelled,.exited { --stage-color:#7c8796; --status-ink:#545e6b; }
-.visual { padding:16px 12px 12px; display:flex; flex-direction:column; flex:1; }
+.visual { padding:16px 14px 12px; display:flex; flex-direction:column; }
 .title,.job-heading,.container-link,.location,.status,.meta,.timestamps,li,.number,dt,header,.card-link,.note-button,.note-actions,.path { display:flex; align-items:center; }
 .title,header,.path { justify-content:space-between; gap:8px; }
 .title { padding:0 6px; flex-wrap:wrap; }
@@ -249,7 +263,7 @@ async function save() {
 .job-heading h2 { font-size:16px; letter-spacing:-.025em; overflow-wrap:anywhere; }
 .status { gap:6px; flex-shrink:0; padding:3px 8px; background:color-mix(in srgb,var(--stage-color) 10%,white); color:var(--status-ink); border-radius:20px; font-size:11.5px; font-weight:500; }
 .status i { width:6px; height:6px; border-radius:100%; background:currentColor; }
-.container-link { padding:5px 9px; border-radius:18px; background:var(--soft); gap:6px; font-size:12px; color:#444a55; overflow-wrap:anywhere; text-align:left; }
+.container-link { padding:5px 9px; border-radius:6px; background:var(--soft); gap:6px; font-size:12px; color:#444a55; overflow-wrap:anywhere; text-align:left; }
 button.container-link:hover { background:#e8edf1; }
 .meta,.timestamps { padding-inline:6px; color:var(--muted); font-size:12px; }
 .meta { gap:12px; margin:3px 0 10px; }
@@ -262,7 +276,7 @@ button.container-link:hover { background:#e8edf1; }
 .path button { flex-shrink:0; }
 .chart-and-phases { display:grid; grid-template-columns:minmax(0,1fr) clamp(165px,31%,240px); gap:10px; flex:1; }
 .chart-and-phases.single { grid-template-columns:minmax(0,1fr); }
-.phases { background:#f6f7f9; border:1px solid #eaecf0; border-radius:12px; padding:12px 8px 10px 14px; display:flex; flex-direction:column; justify-content:center; }
+.phases { background:#f7f8f9; border-radius:7px; padding:14px 8px 10px 14px; display:flex; flex-direction:column; }
 .phases h3 { color:#444a53; font-weight:550; font-size:13px; }
 ol { display:flex; flex-direction:column; margin-top:6px; max-height:clamp(144px,21dvh,240px); overflow:auto; position:relative; padding-inline:5px; margin-left:-5px; }
 li { font-size:12.5px; gap:10px; color:var(--muted); position:relative; isolation:isolate; padding-block:8px; overflow-wrap:anywhere; flex-shrink:0; }
@@ -274,7 +288,7 @@ li.past::before,li.past::after,li[aria-current]::after { border-color:#7fc3d0; }
 .past { color:#434c56; }
 .past .number { color:#067e95; border-color:#a3d3dc; background:#e3f4f7; }
 li[aria-current] { color:var(--text); font-weight:570; }
-li[aria-current] .number { background:var(--stage-color); color:white; border-color:transparent; box-shadow:0 0 0 4px color-mix(in srgb,var(--stage-color) 10%,transparent); }
+li[aria-current] .number { background:var(--status-ink); color:white; border-color:transparent; }
 .timestamps { justify-content:space-between; flex-wrap:wrap; gap:4px 12px; margin-top:11px; }
 .timestamps time { color:#434b56; margin-left:4px; }
 .metrics { display:grid; grid-template-columns:1fr 1.35fr 1fr; }
@@ -300,8 +314,7 @@ th:last-child,.memory { text-align:right; }
 tbody + tbody { border-top:1px solid #e9eaed; }
 tbody:last-child tr:last-child td { padding-bottom:5px; }
 .card-link { font-size:12px; gap:6px; font-weight:540; }
-.card-link i { width:7px; height:7px; border-radius:2px; background:#52aebd; }
-tbody:nth-child(odd) .card-link i { background:#a6a4d8; }
+.card-link i { width:7px; height:7px; border-radius:2px; }
 .card-link svg { color:#7b8390; }
 .mobile-process { display:none; }
 .source { margin:10px 4px 0; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }

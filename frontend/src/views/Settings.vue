@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { Copy, Info, LoaderCircle, LogOut, Radio, ShieldUser, Type } from 'lucide-vue-next'
+import { Copy, Info, Spinner, LogOut, Radio, ShieldUser, Type } from '@/icons'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -177,7 +177,7 @@ onMounted(() => loadReporting())
           </div>
           <div class="line connection">
             <div role="status">
-              <template v-if="reportAction"><LoaderCircle :size="14" class="animate-spin" />{{ reportAction }}</template>
+              <template v-if="reportAction"><Spinner :size="14" class="animate-spin" />{{ reportAction }}</template>
               <span v-else-if="reportError || status.error" class="error">{{ reportError || status.error }}</span>
               <template v-else-if="!reportKnown">无法获取上报状态</template>
               <template v-else-if="!enabled">已关闭</template>
@@ -204,7 +204,7 @@ onMounted(() => loadReporting())
           </div>
           <div class="line save">
             <p role="alert" v-if="accountError">{{ accountError }}</p>
-            <Button type="submit" :disabled="savingAccount">{{ savingAccount ? '正在保存…' : '保存账号' }}</Button>
+            <Button type="submit" :disabled="savingAccount || (admin.trim() === username && !password && !confirm)">{{ savingAccount ? '正在保存…' : '保存账号' }}</Button>
           </div>
         </form>
       </div>

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, useId, watch } from 'vue'
-import { ChevronDown, ChevronRight, Copy } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight, Copy } from '@/icons'
 import { Button } from '@/components/ui/button'
 import { go, gpus, gpuProcesses } from '@/lib/lab'
 import { formatMemory, validLimit, percent } from '@/lib/telemetry'

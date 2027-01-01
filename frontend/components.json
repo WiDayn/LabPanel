@@ -3,6 +3,5 @@
   "style": "new-york",
   "typescript": true,
   "tailwind": {"config":"","css":"src/style.css","baseColor":"neutral","cssVariables":true,"prefix":""},
-  "aliases": {"components":"@/components","utils":"@/lib/utils","ui":"@/components/ui","lib":"@/lib","composables":"@/composables"},
-  "iconLibrary":"lucide"
+  "aliases": {"components":"@/components","utils":"@/lib/utils","ui":"@/components/ui","lib":"@/lib","composables":"@/composables"}
 }

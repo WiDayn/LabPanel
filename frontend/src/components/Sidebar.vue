@@ -1,17 +1,17 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaScrollbar, ScrollAreaThumb } from 'reka-ui'
-import { Search, PanelsTopLeft, Cpu, Gpu, Boxes, Settings2, Command } from 'lucide-vue-next'
+import { Search, ExperimentBoard, ServerRack, Gpu, Layers, Settings, Command } from '@/icons'
 import { appTitle, username, containers, gpus, go, page, running, target, hostStatus, versionInfo, refreshError } from '@/lib/lab'
 import Tip from './Tip.vue'
 
 const emit = defineEmits(['search', 'close'])
 const nav = computed(() => [
-  {key:'experiments', title:'实验看板', icon:PanelsTopLeft, count:running.value.length},
-  {key:'overview', title:'整机概览', icon:Cpu},
-  {key:'gpu', title:'显卡监控', icon:Gpu, count:gpus.value.length},
-  {key:'containers', title:'LXC 容器', icon:Boxes, count:containers.value.length},
-  {key:'settings', title:'系统设置', icon:Settings2}
+  {key:'experiments', title:'实验看板', icon:ExperimentBoard, count:refreshError.value.includes('实验')?'—':running.value.length},
+  {key:'overview', title:'整机概览', icon:ServerRack},
+  {key:'gpu', title:'显卡监控', icon:Gpu, count:refreshError.value.includes('显卡')?'—':gpus.value.length},
+  {key:'containers', title:'LXC 容器', icon:Layers, count:refreshError.value.split('、').includes('容器')?'—':containers.value.length},
+  {key:'settings', title:'系统设置', icon:Settings}
 ])
 function sum(field) {
   const values = gpus.value.map(g=>g[field])
@@ -37,8 +37,8 @@ function open(view, id) {
 <template>
   <div class="sidebar">
     <div class="brand-line">
-      <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div class="truncate"><strong>{{ appTitle }}</strong><small>Preview</small></div>
+      <img class="brand-mark" src="/assets/labpanel.svg" width="34" height="34" alt="">
+      <div class="brand-copy"><strong>{{ appTitle }}</strong><small>Preview</small></div>
     </div>
     <button class="finder" type="button" @click="emit('search')">
       <Search :size="15" /> 搜索
@@ -79,7 +79,7 @@ function open(view, id) {
     <button class="account" aria-label="管理员设置" @click="open('settings')">
       <span class="avatar">{{ Array.from(username).slice(0,2).join('').toUpperCase() }}</span>
       <span class="truncate">{{ username }}<small v-if="versionInfo.version">v{{ versionInfo.version }}</small></span>
-      <Settings2 :size="16" />
+      <Settings :size="16" />
     </button>
   </div>
 </template>
@@ -87,23 +87,22 @@ function open(view, id) {
 <style scoped>
 .sidebar { width:100%; height:100dvh; min-height:0; display:flex; flex-direction:column; padding:23px 15px 16px; gap:clamp(10px,4vh - 19px,18px); overflow-y:auto; }
 .sidebar > :not(.load,.spacer) { flex-shrink:0; }
-.brand-line { display:flex; gap:10px; align-items:center; padding:0 10px 2px; }
-.brand-line strong { font-size:18px; font-weight:670; line-height:1.28; letter-spacing:-.045em; }
+.brand-line { display:flex; gap:9px; align-items:center; padding:0 4px 2px; }
+.brand-copy { min-width:0; overflow-wrap:anywhere; }
+.brand-line strong { display:block; font-size:16px; font-weight:650; line-height:1.3; letter-spacing:-.035em; }
+@media(max-width:1080px) { .brand-line { padding-right:31px; } }
 .brand-line small { display:block; font-size:11.5px; line-height:1.35; color:var(--muted); }
-.brand-mark { width:26px; height:26px; flex-shrink:0; position:relative; }
-.brand-mark i { position:absolute; inset:0; background:#141518; }
-.brand-mark i:first-child { clip-path:polygon(0 15%,39% 36%,39% 91%,0 70%); }
-.brand-mark i:nth-child(2) { clip-path:polygon(45% 36%,100% 6%,100% 47%,45% 77%); }
-.brand-mark i:last-child { clip-path:polygon(45% 84%,100% 54%,100% 69%,45% 99%); }
+.brand-mark { flex-shrink:0; }
 .finder, .nav-entry, .gpu-entry, .account { display:flex; align-items:center; padding:0 12px; gap:10px; width:100%; border:1px solid transparent; }
-.finder { background:white; border-color:var(--line); border-radius:18px; font-size:13px; color:var(--muted); height:35px; box-shadow: var(--shadow); }
+.finder { background:white; border-color:var(--line); border-radius:var(--control-radius); font-size:13px; color:var(--muted); height:35px; }
 .finder:hover, .node:hover { border-color:#c9cdd1; }
 kbd { display:flex; align-items:center; margin-left:auto; gap:2px; background:#f6f6f7; border-radius:5px; font:500 11px 'Geist Variable', sans-serif; padding:2px 5px; }
 nav { display:grid; gap:3px; }
-.nav-entry { color:#434852; height:38px; border-radius:20px; font-size:13.5px; font-weight:470; }
+.nav-entry { color:#434852; height:38px; border-radius:var(--control-radius); font-size:13.5px; font-weight:470; }
 .nav-entry span { margin-left:auto; font-size:12px; color:var(--muted); }
 .nav-entry:hover, .gpu-entry:hover, .account:hover, .gpu-entry.active { background:#eceef1; }
-.nav-entry[aria-current] { color:var(--text); background:white; font-weight:590; border-color:#e1e2e7; box-shadow:0 2px 4px #1f2d3b05,0 1px 2px #1f2d3b04; }
+.nav-entry[aria-current] { color:var(--text); background:white; font-weight:590; border-color:#e1e2e7; box-shadow:var(--shadow); }
+.nav-entry[aria-current] svg { color:var(--accent); }
 .nav-entry[aria-current] span { color:#08798a; }
 .load { display:flex; flex-direction:column; min-height:88px; margin-top:5px; }
 .gpu-list { min-height:0; overflow:hidden; }
@@ -119,17 +118,17 @@ nav { display:grid; gap:3px; }
 .gpu-entry b, .usage b { display:block; height:100%; border-radius:inherit; background:#abb3be; transition:width .48s; }
 .gpu-entry:hover b, .gpu-entry.active b { background: var(--teal); }
 .spacer { flex:1; }
-.node { padding:13px; text-align:left; font-size:12px; border-radius:14px; }
+.node { padding:13px; text-align:left; font-size:12px; border-radius:10px; }
 .node-name { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:570; }
 .node-vram { display:flex; justify-content:space-between; margin:12px 0 8px; color:var(--muted); gap:3px; }
 .node-vram strong { color:var(--text); font-size:12.5px; font-weight:560; }
 .node-vram strong span { color:var(--muted); font-weight:420; }
 .usage { height:6px; background:#eeeff3; }
-.usage b { background:linear-gradient(100deg,#8dcbd4, #3698ac); }
-.account { border-radius:12px; padding:6px 8px; text-align:left; font-size:13px; font-weight:560; }
+.usage b { background:#3297a9; }
+.account { border-radius:8px; padding:6px 8px; text-align:left; font-size:13px; font-weight:560; }
 .account small { display:block; font-size:11px; color:var(--muted); font-weight:420; }
 .account svg { margin-left:auto; color:var(--muted); }
-.avatar { display:grid; place-items:center; flex-shrink:0; width:32px; height:32px; background:linear-gradient(140deg,#f7e5d9,#efdae2 50%,#d7d6f4); border-radius:100%; color:#5e4656; font-size:12px; }
+.avatar { display:grid; place-items:center; flex-shrink:0; width:32px; height:32px; background:#e2e9ec; border-radius:100%; color:#36535f; font-size:12px; }
 @media(max-height:829px) {
   .sidebar { gap:12px; padding-top:18px; padding-bottom:9px; }
   .load { margin-top:0; }

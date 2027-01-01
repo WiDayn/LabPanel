@@ -116,8 +116,8 @@ function step(offset) {
             <stop offset="1" stop-color="#ffc28e" />
           </linearGradient>
           <linearGradient :id="id + '-fade'" x2="0" y2="1">
-            <stop stop-color="white" stop-opacity=".9" />
-            <stop offset="1" stop-color="white" stop-opacity=".22" />
+            <stop stop-color="white" stop-opacity=".55" />
+            <stop offset="1" stop-color="white" stop-opacity=".08" />
           </linearGradient>
           <mask :id="id + '-mask'">
             <rect width="100" height="100" :fill="`url(#${id}-fade)`" />
@@ -275,7 +275,7 @@ h2 {
   border-radius: 50%;
   background: var(--text);
   border: 2px solid white;
-  box-shadow: 0 0 0 4px #191b2010;
+  box-shadow: 0 0 0 2px #191b2010;
 }
 .latest, .average { transition: top 180ms ease-out; }
 .vertical {
