@@ -1,66 +1,63 @@
-<template>
-  <div class="min-h-screen flex items-center justify-center bg-gray-50">
-    <Card class="w-full max-w-md p-8">
-      <h1 class="text-2xl font-bold text-center mb-6">{{ appTitle }}</h1>
-      <form @submit.prevent="handleLogin" class="space-y-4">
-        <div>
-          <label for="login-username" class="block text-sm font-medium mb-2">用户名</label>
-          <Input
-            v-model="username"
-            id="login-username"
-            required
-          />
-        </div>
-        <div>
-          <label for="login-password" class="block text-sm font-medium mb-2">密码</label>
-          <Input
-            v-model="password"
-            type="password"
-            id="login-password"
-            required
-          />
-        </div>
-        <div v-if="error" class="text-red-500 text-sm">{{ error }}</div>
-        <Button type="submit" :disabled="loading" class="w-full">
-          {{ loading ? '登录中...' : '登录' }}
-        </Button>
-      </form>
-    </Card>
-  </div>
-</template>
-
 <script setup>
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
-import api from '@/utils/api'
-import Button from '@/components/ui/Button.vue'
-import Input from '@/components/ui/Input.vue'
-import Card from '@/components/ui/Card.vue'
-import { appTitle } from '@/utils/publicConfig'
+import { LoaderCircle } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { appTitle, login, versionInfo } from '@/lib/lab'
 
-const router = useRouter()
-const username = ref('')
+const name = ref('')
 const password = ref('')
 const error = ref('')
-const loading = ref(false)
+const busy = ref(false)
 
-const handleLogin = async () => {
+async function submit() {
+  if (busy.value) return
+  if (!name.value.trim() || !password.value) {
+    error.value = '请输入用户名和密码'
+    return
+  }
   error.value = ''
-  loading.value = true
-
+  busy.value = true
   try {
-    const response = await api.post('/login', {
-      username: username.value,
-      password: password.value,
-    })
-
-    localStorage.setItem('token', response.data.token)
-    router.push('/overview')
+    error.value = await login(name.value.trim(), password.value) || ''
+    if (!error.value) password.value = ''
   } catch (err) {
-    error.value = err.response?.data?.error || '登录失败，请检查用户名和密码'
+    error.value = err.message || '登录失败，请稍后重试'
   } finally {
-    loading.value = false
+    busy.value = false
   }
 }
 </script>
 
+<template>
+  <div class="entry">
+    <form class="panel login" novalidate :aria-busy="busy" @submit.prevent="submit" @input="error = ''">
+      <header>
+        <h1>{{ appTitle }}</h1>
+        <span v-if="versionInfo.branch">{{ versionInfo.branch }}</span>
+      </header>
+      <label>用户名
+        <Input v-model="name" name="username" autocomplete="username" autocapitalize="off"
+          :spellcheck="false" :disabled="busy" required />
+      </label>
+      <label>密码
+        <Input v-model="password" type="password" name="password" autocomplete="current-password"
+          :disabled="busy" required />
+      </label>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <Button type="submit" :disabled="busy">
+        <LoaderCircle v-if="busy" class="animate-spin" />{{ busy ? '登录中…' : '登录' }}
+      </Button>
+    </form>
+  </div>
+</template>
+
+<style scoped>
+.entry { min-height:100dvh; display:grid; place-items:center; padding:16px; }
+.login { width:min(100%,370px); min-width:0; padding:26px; display:grid; gap:17px; font-size:13px; }
+header { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+header span { padding:3px 8px; border-radius:7px; font-size:12px; font-weight:550; color:#096f81; background:var(--mint); }
+header, p { overflow-wrap:anywhere; }
+label { display:grid; gap:6px; }
+p { color:var(--danger); }
+</style>

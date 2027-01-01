@@ -1,4 +1,10 @@
-# LabPanel
+# LabPanel v2 Preview
+
+当前分支为 `preview`，提供整机概览、显卡监控、实验看板、LXC 状态与启停、系统设置。FRP、存储、备份、Docker 和文档管理仍由 [main 正式版](https://github.com/WiDayn/LabPanel/tree/main) 提供。
+
+与正式版并行部署时，在独立目录检出 `preview`，使用 Node.js 22.12+、pnpm 和 Go 1.22+ 运行 `./build.sh`。向进程传入 `PORT=18081`、`LABPANEL_UPSTREAM=http://127.0.0.1:8080` 和 `APP_SERVICE=lab-panel-preview`，将工作目录指向该检出目录。使用 systemd 用户服务时另设 `APP_SYSTEMD_SCOPE=user`。让 `update.sh` 通过独立的 `.env` 读取相同配置。
+
+并行实例只监听回环地址，沿用正式版登录、数据和上报网关。账号、标题、备注、上报和容器操作会写入同一台主机。在线更新只针对当前预览服务。下文快速开始与完整功能表适用于正式版。
 
 **面向实验室 GPU 服务器和自托管 Linux 主机的轻量管理面板。**
 

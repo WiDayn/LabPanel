@@ -22,6 +22,22 @@ import (
 )
 
 func main() {
+	if upstream := os.Getenv("LABPANEL_UPSTREAM"); upstream != "" && len(os.Args) == 1 {
+		port := os.Getenv("PORT")
+		if port == "" {
+			log.Fatal("PORT is required for the companion service")
+		}
+		router, err := handlers.CompanionRouter(upstream)
+		if err != nil {
+			log.Fatal(err)
+		}
+		listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
+		if err != nil {
+			log.Fatal(err)
+		}
+		serve(listener, router)
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "hash-password" {
 		hashedPassword, err := config.HashPassword(os.Args[2])
 		if err != nil {
@@ -195,7 +211,11 @@ func main() {
 		serveIndexHTML(c)
 	})
 
-	log.Printf("服务器启动在端口 %s", cfg.Port)
+	serve(listener, r)
+}
+
+func serve(listener net.Listener, r http.Handler) {
+	log.Printf("服务器启动在 %s", listener.Addr())
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	server := &http.Server{Handler: r, ReadHeaderTimeout: 10 * time.Second}

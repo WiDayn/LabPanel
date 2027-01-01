@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const defaultAppVersion = "1.3.4"
+const defaultAppVersion = "2.0.0-preview.1"
 
 var (
 	AppVersion    = defaultAppVersion
@@ -21,6 +21,7 @@ func GetAppVersion() models.AppVersionResponse {
 	commitDate := firstNonEmpty(AppCommitDate, gitOutput("show", "-s", "--format=%cs", "HEAD"), "unknown")
 
 	return models.AppVersionResponse{
+		Branch:     firstNonEmpty(gitOutput("branch", "--show-current"), "preview"),
 		Version:    version,
 		Commit:     commit,
 		CommitDate: commitDate,

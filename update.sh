@@ -324,6 +324,10 @@ main() {
     branch="$(run_user git symbolic-ref --quiet --short HEAD)"
     remote="$(run_user git config --get "branch.${branch}.remote" || printf '%s' origin)"
     branch_ref="$(run_user git config --get "branch.${branch}.merge" || printf 'refs/heads/%s' "$branch")"
+    if [ -n "${LABPANEL_UPSTREAM:-}" ] && { [ "$branch" != preview ] || [ "$branch_ref" != refs/heads/preview ] || [ "$APP_SERVICE" != lab-panel-preview ]; }; then
+        log "并行预览服务仅允许从 preview 分支更新 lab-panel-preview"
+        exit 1
+    fi
     current="$(run_user git rev-parse HEAD)"
     if [ ! -x LabPanel ] || [ ! -s frontend/dist/index.html ]; then
         log "缺少可回滚的已部署版本，请先完成安装"

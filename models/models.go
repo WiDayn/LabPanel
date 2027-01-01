@@ -14,6 +14,7 @@ type PublicConfigResponse struct {
 }
 
 type AppVersionResponse struct {
+	Branch     string `json:"branch"`
 	Version    string `json:"version"`
 	Commit     string `json:"commit"`
 	CommitDate string `json:"commitDate"`

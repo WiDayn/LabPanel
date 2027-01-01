@@ -28,7 +28,7 @@ func CheckSystemUpdate(source string) (models.SystemUpdateCheckResponse, error) 
 	}
 
 	current := GetAppVersion()
-	branch := firstNonEmpty(gitOutput("rev-parse", "--abbrev-ref", "HEAD"), "main")
+	branch := current.Branch
 	localCommit := current.Commit
 	remoteCommit, err := remoteHeadCommit(remoteURL, branch)
 	if err != nil {
@@ -58,7 +58,7 @@ func ProbeSystemUpdateSource(source string) (models.SystemUpdateProbeResponse, e
 		return models.SystemUpdateProbeResponse{}, err
 	}
 
-	branch := firstNonEmpty(gitOutput("rev-parse", "--abbrev-ref", "HEAD"), "main")
+	branch := GetAppVersion().Branch
 	startedAt := time.Now()
 	remoteCommit, err := remoteHeadCommitWithTimeout(remoteURL, branch, 10*time.Second)
 	latencyMs := time.Since(startedAt).Milliseconds()
@@ -80,6 +80,9 @@ func ProbeSystemUpdateSource(source string) (models.SystemUpdateProbeResponse, e
 }
 
 func StartSystemUpdate(source string) (models.SystemUpdateApplyResponse, error) {
+	if os.Getenv("LABPANEL_UPSTREAM") != "" && (gitOutput("branch", "--show-current") != "preview" || os.Getenv("APP_SERVICE") != "lab-panel-preview") {
+		return models.SystemUpdateApplyResponse{}, fmt.Errorf("预览服务的分支或服务名不匹配")
+	}
 	source, _, err := normalizeUpdateSource(source)
 	if err != nil {
 		return models.SystemUpdateApplyResponse{}, err
