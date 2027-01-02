@@ -2,7 +2,8 @@
 import { computed, ref, useId, watch } from 'vue'
 import { Eye, EyeOff } from '@/icons'
 import { alignSeries, formatReading, ownerSeries, sumValues, trace, validLimit } from '@/lib/telemetry'
-import { clock } from '@/lib/lab'
+import HistoryZoom from './monitor/HistoryZoom.vue'
+import { sampleTime, useHistoryWindow } from './monitor/useHistoryWindow'
 
 const props = defineProps({
   history:{ type:Object, required:true },
@@ -13,13 +14,12 @@ const props = defineProps({
   failed:Boolean,
 })
 const uid = useId()
-const cursor = ref(null)
 const emphasis = ref(null)
 const hidden = ref(new Map())
 const scope = computed(() => props.selected
   ? props.history.cards.filter(c => c.gpu.index === props.selected.index)
   : props.history.cards)
-const memoryView = ref('device')
+const memoryView = ref('owners')
 const breakdown = computed(() => !props.history.pending && props.selected && props.metric.id === 'memory'
   ? ownerSeries(props.selected) : [])
 const owners = computed(() => memoryView.value === 'owners' && breakdown.value.length > 0)
@@ -31,21 +31,15 @@ const domain = computed(() => {
   const end = Math.max(...breakdown.value.map(row => row.points.at(-1).time))
   // Go creates the carry-in sample at request start and timestamps the final point
   // slightly later. Keep both endpoints even when they straddle the window by a few ms.
-  const start = Math.min(end - props.history.span, ...breakdown.value.map(row => row.points[0].time))
+  const start = Math.min(end - props.hours * 3600000, ...breakdown.value.map(row => row.points[0].time))
   return { start, end, span: end - start, maxGap: Infinity }
 })
 
-function timeLabel(time, detailed=false) {
-  if (props.hours <= 1) return clock(time, detailed)
-  const d = new Date(time)
-  const date = (d.getMonth()+1) + '/' + d.getDate()
-  if (detailed) return date + ' ' + clock(time, true)
-  if (props.hours === 24) return time === domain.value.start || time === domain.value.end ? date : clock(time)
-  return date
-}
-
 const aligned = computed(() => {
-  const rows = owners.value ? breakdown.value : scope.value.map(({gpu, color, points}) => ({
+  const cards = props.metric.id === 'fan'
+    ? scope.value.filter(card => card.points.some(point => Number.isFinite(point.fan)))
+    : scope.value
+  const rows = owners.value ? breakdown.value : cards.map(({gpu, color, points}) => ({
     id: gpu.uuid || 'gpu-' + gpu.index, name: 'GPU ' + gpu.index, color, points, current:gpu[props.metric.id],
   }))
   const { start, end } = domain.value
@@ -60,6 +54,9 @@ const aligned = computed(() => {
 })
 const times = computed(() => aligned.value.times)
 const series = computed(() => aligned.value.lines)
+const { bounds, viewport, active, fraction, labels, cursor, inspect, move, wheel } = useHistoryWindow(
+  domain, times, () => [key.value, props.hours],
+)
 function latestReading(row) {
   if (owners.value) return row.values.at(-1)
   if (!row.sum) return row.current
@@ -68,6 +65,8 @@ function latestReading(row) {
 }
 const visible = computed(() => series.value.filter(row => !hidden.value.get(key.value)?.has(row.id)))
 const hasSamples = computed(() => visible.value.some(row => row.values.some(Number.isFinite)))
+const windowSamples = row => row.values.slice(bounds.value[0], bounds.value[1] + 1).filter(Number.isFinite)
+const hasWindowSamples = computed(() => visible.value.some(row => windowSamples(row).length))
 const hasScale = computed(() => visible.value.some(row => row.sum && row.values.some(Number.isFinite)))
 const temperatureTargets = computed(() => {
   if (props.metric.id !== 'temp') return []
@@ -78,7 +77,7 @@ const temperatureTargets = computed(() => {
     if (!targets.has(gpu.targetTemp)) targets.set(gpu.targetTemp, [])
     targets.get(gpu.targetTemp).push(gpu.index)
   }
-  return Array.from(targets, ([value, indices]) => ({ value, indices }))
+  return Array.from(targets, ([value, indices]) => ({ value, indices })).sort((a, b) => a.value - b.value)
 })
 
 // Use reported hardware limits when present. Expand for excursions above a limit.
@@ -96,10 +95,8 @@ const scales = computed(() => {
 const curves = computed(() => visible.value.map(row => {
   // A zero-only series without a reported maximum has just the baseline tick.
   const limit = (row.sum ? scales.value.sum : scales.value.device) || 1
-  return { ...row, limit, ...trace(times.value, row.values, limit, domain.value) }
+  return { ...row, limit, ...trace(times.value, row.values, limit, viewport.value) }
 }))
-const active = computed(() => Math.max(0, Math.min(cursor.value ?? Infinity, times.value.length - 1)))
-const fraction = computed(() => 100 * (times.value[active.value] - domain.value.start) / domain.value.span)
 const points = computed(() => curves.value.map(row => {
   const value = row.values[active.value]
   return { ...row, value, y: Number.isFinite(value) ? 100 - 100 * value / row.limit : null }
@@ -109,13 +106,11 @@ const readings = computed(() => {
   if (points.value.length <= 9) return points.value
   return [...points.value].sort((a,b) => (b.value ?? -Infinity) - (a.value ?? -Infinity)).slice(0,8)
 })
-const xLabels = computed(() => Number.isFinite(domain.value.start)
-  ? Array.from({length:7}, (_,i) => timeLabel(domain.value.start + i * domain.value.span / 6)) : [])
 const average = values => values.length ? values.reduce((a,b) => a+b, 0) / values.length : null
 const summary = computed(() => {
   const primary = visible.value.filter(row => !row.sum)
   const rows = props.selected ? primary.slice(0,1) : (primary.length ? primary : visible.value)
-  const values = rows.flatMap(row => row.values.filter(Number.isFinite))
+  const values = rows.flatMap(windowSamples)
   return {
     name: rows.length === 1 ? rows[0].name : (props.grouped ? '本组当前均值' : '当前均值'),
     average: average(values), peak: values.length ? Math.max(...values) : null,
@@ -123,7 +118,6 @@ const summary = computed(() => {
   }
 })
 watch([key, () => props.hours], () => {
-  cursor.value = null
   emphasis.value = null
 })
 function toggle(id) {
@@ -132,22 +126,6 @@ function toggle(id) {
   if (muted.has(id)) muted.delete(id)
   else muted.add(id)
   emphasis.value = null
-}
-function inspect(event) {
-  const rect = event.currentTarget.getBoundingClientRect()
-  const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
-  const time = domain.value.start + ratio * domain.value.span
-  cursor.value = times.value.reduce((nearest, sample, i) =>
-    Math.abs(sample - time) < Math.abs(times.value[nearest] - time) ? i : nearest, 0)
-}
-function move(event) {
-  const last = times.value.length-1
-  const indices = { ArrowLeft:active.value-1, ArrowRight:active.value+1, Home:0, End:last }
-  if (event.key === 'Escape') cursor.value = null
-  if (Object.hasOwn(indices,event.key)) {
-    event.preventDefault()
-    cursor.value = Math.max(0,Math.min(last,indices[event.key]))
-  }
 }
 </script>
 
@@ -178,15 +156,15 @@ function move(event) {
       </div>
       <div v-for="t in temperatureTargets" :key="t.value" class="target-rule" :style="{bottom:100*t.value/scales.device+'%'}"></div>
       <div v-if="history.pending" role="status" class="empty">{{ failed ? '未能获取该时段的采样' : '正在获取该时段的采样' }}</div>
-      <div v-else-if="!visible.length" class="empty">
+      <div v-else-if="series.length && !visible.length" class="empty">
         当前未选择曲线 <button @click="hidden.delete(key)">显示全部</button>
       </div>
-      <div v-else-if="!hasSamples" role="status" class="empty">该时段暂无{{ metric.label }}数据</div>
+      <div v-else-if="!hasWindowSamples" role="status" class="empty">该时段暂无{{ metric.label }}数据</div>
       <div v-else class="plot" tabindex="0" role="slider" :aria-label="metric.label+'历史采样'"
-        aria-valuemin="0" :aria-valuemax="times.length-1" :aria-valuenow="active"
-        :aria-valuetext="timeLabel(times[active],true)+' '+points.map(p=>p.name+' '+format(p.value)).join('，')"
+        :aria-valuemin="bounds[0]" :aria-valuemax="bounds[1]" :aria-valuenow="active"
+        :aria-valuetext="sampleTime(times[active])+' '+points.map(p=>p.name+' '+format(p.value)).join('，')"
         @pointerdown="inspect" @pointermove="inspect" @pointerleave="e=>{ if(e.pointerType!=='touch') cursor=null }"
-        @keydown="move" @blur="cursor=null" @pointercancel="cursor=null">
+        @wheel="wheel" @keydown="move" @blur="cursor=null" @pointercancel="cursor=null">
         <svg :key="key+hours" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <linearGradient :id="uid+'-wash'" x1="0" y1="0" x2="0" y2="1">
@@ -204,21 +182,23 @@ function move(event) {
           <i v-for="p in markers" :key="p.id" :style="{top:p.y+'%',background:p.color,opacity:emphasis && emphasis!==p.id ? .2 : 1}"></i>
         </div>
         <div v-if="cursor!==null" class="reading" :style="{left:'clamp(81px,' + fraction + '%,100% - 81px)'}" :class="{left:fraction>50}">
-          <time>{{ timeLabel(times[active],true) }}</time>
+          <time>{{ sampleTime(times[active]) }}</time>
           <small v-if="points.length > 9">前 8 项 · 共 {{ points.length }} 项</small>
           <div v-for="row in readings" :key="row.id"><i :style="{background:row.color}"></i>
             <span class="truncate">{{ row.name }}</span><b>{{ format(row.value) }}</b>
           </div>
         </div>
       </div>
-      <div class="axis"><span v-for="(label,i) in xLabels" :key="i" :style="{left:i*100/6+'%'}">{{ label }}</span></div>
+      <div class="axis"><span v-for="(label,i) in labels" :key="i" :style="{left:i*100/6+'%'}">{{ label }}</span></div>
+      <HistoryZoom v-if="hasSamples" v-model="bounds" class="zoom-bar" :times="times" />
     </div>
-    <div v-if="series.length>1 || !selected" class="legend" role="group" aria-label="趋势曲线">
+    <div v-if="series.length>1 || (!selected && series.length)" class="legend" role="group" aria-label="趋势曲线">
       <button v-for="row in series" :key="row.id" :aria-pressed="!hidden.get(key)?.has(row.id)"
         @click="toggle(row.id)" @pointerenter="emphasis=hidden.get(key)?.has(row.id)?null:row.id" @pointerleave="emphasis=null"
         @focus="emphasis=hidden.get(key)?.has(row.id)?null:row.id" @blur="emphasis=null">
         <i :style="{background:row.color}" :class="{sum:row.sum || row.aggregate}"></i>
-        <span class="line-name">{{ row.name }}{{ row.sum && hasScale ? ' · 右轴' : '' }}</span><span>{{ format(latestReading(row)) }}</span>
+        <span class="line-name">{{ row.name }}{{ row.sum && hasScale ? ' · 右轴' : '' }}</span>
+        <span>{{ format(cursor === null ? latestReading(row) : row.values[active]) }}</span>
       </button>
       <button v-if="series.length>1" class="toggle" @click="visible.length ? hidden.set(key,new Set(series.map(s=>s.id))) : hidden.delete(key)">
         <component :is="visible.length?EyeOff:Eye" :size="14" />{{ visible.length?'全部隐藏':'全部显示' }}
@@ -245,6 +225,8 @@ function move(event) {
 .target { color:#965d28; }
 .stage { position:relative; margin:26px 14px 42px 67px; height:clamp(198px,24vh,300px); }
 .stage.dual { margin-inline:67px 77px; }
+.stage:has(.zoom-bar) { margin-bottom:64px; }
+.zoom-bar { position:absolute; top:calc(100% + 28px); width:100%; }
 .guide,.target-rule { position:absolute; width:100%; border-top:1px dashed #e9ebef; }
 .guide:first-child { border-top-style:solid; }
 .guide span,.axis span { white-space:nowrap; position:absolute; color:var(--muted); font-size:11px; }

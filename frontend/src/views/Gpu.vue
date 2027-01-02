@@ -6,17 +6,26 @@ import GpuInterconnect from '@/components/GpuInterconnect.vue'
 import GpuStatus from '@/components/GpuStatus.vue'
 import GpuProcesses from '@/components/GpuProcesses.vue'
 import Choice from '@/components/Choice.vue'
+import Tip from '@/components/Tip.vue'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { gpus, gpuStatus, gpuProcesses, gpuRange, clock, go, target, linkedRun, refresh, refreshError, loading, toast } from '@/lib/lab'
+import { gpus, gpuStatus, gpuProcesses, gpuRange, clock, go, target, linkedRun, routeQuery, refresh, refreshError, loading, toast } from '@/lib/lab'
 import { copyText } from '@/lib/copy'
 import { makeHistory, metrics, ranges, trace, formatReading, formatMemory, percent, validLimit, withDeviceData } from '@/lib/telemetry'
 
 const icons = {util:Activity, memory:MemoryStick, power:Zap, temp:Thermometer, fan:Fan}
 const interconnect = computed(() => target.value === 'interconnect')
+const linkedPid = computed(() => {
+  const pid = Number(routeQuery.value.get('pid'))
+  return !linkedRun.value && Number.isSafeInteger(pid) && pid > 0 ? pid : null
+})
 const devices = computed(() => withDeviceData(gpus.value, gpuStatus.value))
 const gpuCount = computed(() => devices.value.length)
-const selectedPosition = computed(() => devices.value.findIndex(gpu => String(gpu.index) === target.value))
+const lastCard = ref('')
+const selectedPosition = computed(() => {
+  const index = interconnect.value ? lastCard.value : target.value
+  return devices.value.findIndex(gpu => String(gpu.index) === index)
+})
 const selected = computed(() => devices.value[selectedPosition.value] ?? null)
 const metric = ref(metrics[0])
 const range = computed(() => ranges.find(r => r.value === gpuRange.value) ?? ranges[0])
@@ -30,6 +39,18 @@ const failed = computed(() => refreshError.value.split('、').includes('显卡')
 const stamp = computed(() => Date.parse(gpuStatus.value.updatedAt))
 const showAll = computed(() => compareAll.value && !selected.value && groupCount.value > 1)
 const data = computed(() => makeHistory(showAll.value ? devices.value : inGroup.value, gpuStatus.value, range.value))
+const availableMetrics = computed(() => {
+  const hasFan = data.value.cards.some(({ gpu, points }) =>
+    (!selected.value || selected.value.index === gpu.index) &&
+    (percent(gpu.fan) !== null || points.some(point => point.fan !== null)))
+  const waitingForFan = data.value.pending && metric.value.id === 'fan'
+  return hasFan || waitingForFan ? metrics : metrics.filter(item => item.id !== 'fan')
+})
+watch(availableMetrics, options => {
+  if (!data.value.pending && !options.some(option => option.id === metric.value.id)) {
+    metric.value = metrics.find(item => item.id === 'memory')
+  }
+})
 const cardLines = computed(() => data.value.cards.filter(({gpu}) => inGroup.value.includes(gpu)).map(({gpu,points,color}) => ({
   gpu, color, ...trace(points.map(p => p.time), points.map(p => p.util), 100, data.value),
 })))
@@ -45,18 +66,25 @@ const deviceSummary = computed(() => {
   }
   return Array.from(counts, ([name, count]) => count + ' × ' + name).join(' · ')
 })
-const lastCard = ref('')
-
 watch([target, selectedPosition, gpuCount], () => {
   if (gpuCount.value <= perGroup) compareAll.value = false
   if (selected.value) {
     group.value = Math.floor(selectedPosition.value / perGroup)
-    lastCard.value = target.value
+    lastCard.value = String(selected.value.index)
   } else if (!interconnect.value) {
     lastCard.value = ''
   }
   if (group.value >= groupCount.value) group.value = 0
 }, { immediate:true })
+
+function changeTab(next) {
+  if (next === interconnect.value) return
+  const id = next ? 'interconnect' : lastCard.value
+  const query = new URLSearchParams()
+  if (linkedRun.value) query.set('run', linkedRun.value)
+  if (linkedPid.value) query.set('pid', linkedPid.value)
+  go('gpu', id + (query.size ? '?' + query : ''))
+}
 
 function changeGroup(delta) {
   group.value += delta
@@ -66,7 +94,7 @@ async function reload() {
   if (refreshing.value) return
   refreshing.value = true
   try {
-    await refresh()
+    await refresh(false)
   } catch (error) {
     toast(error.message || '显卡数据刷新失败', true)
   } finally {
@@ -81,12 +109,14 @@ async function reload() {
       <div class="heading">
         <h1>显卡监控</h1>
         <div class="tabs" role="group" aria-label="显卡监控视图">
-          <button :aria-pressed="!interconnect" @click="go('gpu',lastCard)"><Activity :size="14"/>监控</button>
-          <button :aria-pressed="interconnect" @click="go('gpu','interconnect')"><Cable :size="14"/>互连</button>
+          <Tip :text="gpuStatus.available ? '数据由主机 nvidia-smi 采集' : ''">
+            <button :aria-pressed="!interconnect" @click="changeTab(false)"><Activity :size="14"/>监控</button>
+          </Tip>
+          <button :aria-pressed="interconnect" @click="changeTab(true)"><Cable :size="14"/>互连</button>
         </div>
       </div>
       <div class="refresh">
-        <span v-if="Number.isFinite(stamp)"><i v-if="gpuStatus.available && !failed" class="live-dot"></i>采样于 {{ clock(stamp,true) }}</span>
+        <span v-if="stamp > 0"><i v-if="gpuStatus.available && !failed" class="live-dot"></i>采样于 {{ clock(stamp,true) }}</span>
         <Button variant="outline" size="sm" @click="reload" :disabled="refreshing" :aria-busy="refreshing"><Refresh :class="{spin:refreshing}"/>刷新</Button>
       </div>
     </header>
@@ -104,11 +134,12 @@ async function reload() {
           <span>驱动 {{ gpuStatus.driverVersion || '—' }}</span>
           <span>CUDA 支持上限 {{ gpuStatus.cudaSupportedVersion || '—' }}</span>
         </div>
-        <span v-if="!interconnect">{{ active }} / {{ gpuCount }} 张有计算进程</span>
+        <span v-if="!interconnect && gpuStatus.processQueryFailed">进程采集失败</span>
+        <span v-else-if="!interconnect">{{ active }} / {{ gpuCount }} 张有计算进程</span>
       </div>
-      <GpuInterconnect v-if="interconnect" />
-      <div v-else class="monitor">
-        <div v-if="target && !selected" class="missing" role="status">
+      <KeepAlive><GpuInterconnect v-if="interconnect" /></KeepAlive>
+      <div v-show="!interconnect" class="monitor">
+        <div v-if="!interconnect && target && !selected" class="missing" role="status">
           未找到所选显卡 <Button variant="ghost" size="sm" @click="go('gpu')">查看全部</Button>
         </div>
         <div class="device-row" role="group" aria-label="选择显卡">
@@ -142,10 +173,11 @@ async function reload() {
               <h2 v-else>{{ groupCount>1 && !showAll?'本组显卡':'全部 GPU' }}</h2>
               <template v-if="selected">
                 <ChevronRight :size="14" />
-                <h2>GPU {{ selected.index }}</h2>
+                <Tip :text="selected.name"><h2>GPU {{ selected.index }}</h2></Tip>
                 <Popover v-if="selected.uuid">
                   <PopoverTrigger class="uuid">UUID</PopoverTrigger>
                   <PopoverContent align="start" class="w-[min(334px,90vw)]">
+                    <div v-if="selected.name" class="mb-2 break-words text-sm font-medium">{{ selected.name }}</div>
                     <div class="flex items-center gap-2"><code class="break-all text-xs">{{ selected.uuid }}</code>
                       <button aria-label="复制 UUID" class="icon-btn shrink-0" @click="copyText(selected.uuid,'UUID')"><Copy :size="14" /></button>
                     </div>
@@ -159,7 +191,7 @@ async function reload() {
             <div class="time-picker"><Choice v-model="gpuRange" :options="ranges" label="趋势时间范围" small /></div>
           </div>
           <div class="metrics" role="group" aria-label="趋势指标" :class="{expanded:selected}">
-            <button v-for="item in metrics" :key="item.id" :aria-pressed="metric.id===item.id" :aria-label="item.label" @click="metric=item">
+            <button v-for="item in availableMetrics" :key="item.id" :aria-pressed="metric.id===item.id" :aria-label="item.label" @click="metric=item">
               <span><component :is="icons[item.id]" :size="15" />{{ item.label }}</span>
               <b v-if="selected">{{ formatReading(selected[item.id],item) }}
                 <small v-if="item.sum && validLimit(selected[item.capacity])"> / {{ formatReading(selected[item.capacity],item) }}</small>
@@ -169,7 +201,7 @@ async function reload() {
           <GpuChart :history="data" :failed="failed" :selected="selected" :metric="metric" :hours="range.hours" :grouped="groupCount>1 && !showAll" />
         </section>
         <GpuStatus :selected="selected" />
-        <GpuProcesses :selected="selected" :job-id="linkedRun" />
+        <GpuProcesses :selected="selected" :job-id="linkedRun" :host-pid="linkedPid" :active="!interconnect" />
       </div>
     </template>
   </div>

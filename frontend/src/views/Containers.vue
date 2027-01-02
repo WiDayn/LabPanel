@@ -1,21 +1,42 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
-  ArrowLeft, ArrowUpRight, Box, ChevronRight, Copy, Cpu, HardDrive,
-  Lock, MemoryStick, Gpu, Play, Power, Search, X,
+  Activity, ArrowDown, ArrowLeft, ArrowUp, ArrowUpRight, Box, ChevronRight, Copy, Cpu, Gpu, HardDrive,
+  Lock, MemoryStick, Play, Power, Refresh, Search, Settings, Sliders, Terminal, X,
 } from '@/icons'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import Choice from '@/components/Choice.vue'
 import Tip from '@/components/Tip.vue'
-import { api } from '@/lib/api'
+import ContainerActions from '@/components/lxc/ContainerActions.vue'
+import GroupTag from '@/components/lxc/GroupTag.vue'
+import HostInfo from '@/components/lxc/HostInfo.vue'
+import { useResource } from '@/components/lxc/useResource'
 import {
-  containers, go, gpuProcesses, gpus, jobs, loading, refresh, refreshError, running as activeJobs,
-  statusLabel, target, toast,
+  containers, go, gpuProcesses, gpuStatus, gpus, jobs, loading, lxc, refresh, refreshError, routeQuery,
+  running as activeJobs, statusLabel, target, toast,
 } from '@/lib/lab'
 import { copyText } from '@/lib/copy'
 
+const ContainerDialog = defineAsyncComponent(() => import('@/components/lxc/ContainerDialog.vue'))
+const ContainerMonitor = defineAsyncComponent(() => import('@/components/lxc/ContainerMonitor.vue'))
+const monitoring = computed(() => routeQuery.value.get('monitor') === '1')
+const check = useResource('/check')
+const groups = useResource('/lxc/groups')
+const refreshing = ref(false)
+const pending = ref(null)
+const warnings = ref([])
+const groupOpen = ref(false)
+const groupIds = ref([])
+const sort = ref('default')
+const descending = ref(false)
+const sortOptions = [
+  { value: 'default', label: '默认排序' }, { value: 'name', label: '名称' }, { value: 'group', label: '分组' },
+  { value: 'state', label: '状态' }, { value: 'ipv4', label: 'IPv4' }, { value: 'ipv6', label: 'IPv6' },
+  { value: 'cpu', label: 'CPU' }, { value: 'memory', label: '内存' }, { value: 'disk', label: '磁盘' },
+]
+const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 const query = ref('')
 const status = ref('all')
 const searchInput = ref(null)
@@ -32,11 +53,20 @@ const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFracti
 const amount = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
 const stateLabels = { running: '运行中', stopped: '已停止', unknown: '未知' }
 
+const allGroups = computed(() => groups.data?.groups || [])
+watch(allGroups, list => {
+  const retained = groupIds.value.filter(id => id === '*' || list.some(group => group.id === id))
+  if (retained.length !== groupIds.value.length) groupIds.value = retained
+})
 const matches = computed(() => {
   const term = query.value.trim().toLowerCase()
-  return containers.value.filter(item =>
-    [item.name, item.ip, item.image].some(field => field?.toLowerCase().includes(term)),
-  )
+  return containers.value.filter(item => {
+    const assigned = item.groups || []
+    if (groupIds.value.includes('*') && assigned.length) return false
+    if (!groupIds.value.every(id => id === '*' || assigned.some(group => group.id === id))) return false
+    return !term || [item.name, item.ip, item.ipv6, item.image, item.storagePool, ...assigned.map(group => group.name)]
+      .some(field => field?.toLowerCase().includes(term))
+  })
 })
 
 const filters = computed(() => {
@@ -48,28 +78,56 @@ const filters = computed(() => {
   ]
 })
 
-const visible = computed(() => matches.value.filter(item =>
-  status.value === 'all' || item.status === status.value,
-))
+function orderBy(key) {
+  descending.value = sort.value === key && !descending.value
+  sort.value = key
+}
+
+const visible = computed(() => {
+  const rows = matches.value.filter(item => status.value === 'all' || item.status === status.value)
+  if (sort.value === 'default') return rows
+  const field = item => sort.value === 'group' ? item.groups?.[0]?.name : item[sort.value]
+  const missing = value => value == null || value === '' || (typeof value === 'number' && !Number.isFinite(value))
+  return rows.sort((a, b) => {
+    const left = field(a)
+    const right = field(b)
+    if (missing(left) || missing(right)) return Number(missing(left)) - Number(missing(right))
+    const delta = typeof left === 'number' ? left - right : collator.compare(left, right)
+    return descending.value ? -delta : delta
+  })
+})
 const inventoryFailed = computed(() => refreshError.value.split('、').includes('容器'))
 const missingTarget = computed(() => target.value && !containers.value.some(item => item.name === target.value))
 const selected = computed(() => missingTarget.value ? null
   : visible.value.find(item => item.name === target.value) || visible.value[0])
 const running = computed(() => selected.value?.status === 'running')
+const ssh = computed(() => {
+  const address = selected.value?.ip || selected.value?.ipv6
+  return running.value && address && address !== '::1' ? 'ssh root@' + address : ''
+})
 
 const active = computed(() => activeJobs.value.filter(job => job.container === selected.value?.name))
 const related = computed(() => jobs.value
   .filter(job => job.container === selected.value?.name)
   .sort((a, b) => Number(active.value.includes(b)) - Number(active.value.includes(a)) || b.startedAt - a.startedAt),
 )
-const stopReason = computed(() => {
-  if (loading.value) return '正在核对容器状态'
-  if (inventoryFailed.value) return '未能更新容器状态，暂时无法操作'
-  if (!selected.value?.name || !['running', 'stopped'].includes(selected.value.status)) return '容器状态未知，暂时无法操作'
-  if (running.value && refreshError.value.includes('实验')) return '未能核对运行中的实验，暂时无法停止容器'
-  if (running.value && active.value.length) return `还有 ${active.value.length} 个实验运行中或上报中断，无法停止容器`
+const inventoryReason = computed(() => {
+  if (loading.value || refreshing.value || check.busy) return '正在核对容器状态'
+  if (check.data?.lxc?.ready === false) return 'LXC 环境尚未就绪'
+  if (inventoryFailed.value || !Array.isArray(lxc.value.containers)) return '未能更新容器状态，暂时无法操作'
   return ''
 })
+
+function reasonFor(item, kind) {
+  if (inventoryReason.value) return inventoryReason.value
+  if (!item?.name || !['running', 'stopped'].includes(item.status)) return '容器状态未知，暂时无法操作'
+  if (['start', 'groups', 'config', 'password'].includes(kind)) return ''
+  if (refreshError.value.split('、').includes('实验')) return '未能核对运行中的实验，暂时无法中断或删除容器'
+  const count = activeJobs.value.filter(job => job.container === item.name).length
+  return count ? '还有 ' + count + ' 个实验运行中或上报中断，无法中断或删除容器' : ''
+}
+const powerKind = computed(() => running.value ? 'stop' : 'start')
+const stopReason = computed(() => reasonFor(selected.value, powerKind.value))
 const liveProcesses = computed(() => gpuProcesses.value.filter(p => p.container === selected.value?.name))
 const gpuUsage = computed(() => {
   const memory = new Map()
@@ -107,12 +165,19 @@ function readings(item) {
 
 function clearSearch() {
   query.value = ''
-  searchInput.value?.focus()
+  searchInput.value?.$el.focus()
+}
+
+function toggleGroup(id) {
+  if (groupIds.value.includes(id)) groupIds.value = groupIds.value.filter(value => value !== id)
+  else if (id === '*') groupIds.value = ['*']
+  else groupIds.value = [...groupIds.value.filter(value => value !== '*'), id]
 }
 
 function resetFilters() {
   status.value = 'all'
   query.value = ''
+  groupIds.value = []
 }
 
 function selectContainer(name, event) {
@@ -120,271 +185,390 @@ function selectContainer(name, event) {
   go('containers', name)
 }
 
-watch(target, async name => {
+watch([query, status, groupIds], () => {
+  if (target.value && !monitoring.value && !visible.value.some(item => item.name === target.value)) go('containers')
+})
+
+watch([target, monitoring], async ([name, monitor]) => {
+  if (monitor) return
   if (name && !visible.value.some(item => item.name === name)) resetFilters()
   await nextTick()
   if (!name) lastRow?.focus()
-  else if (!inventory.value?.offsetWidth) detailTitle.value?.focus()
+  else if (!inventory.value?.offsetWidth) {
+    detailTitle.value?.closest('main')?.scrollTo(0, 0)
+    detailTitle.value?.focus({ preventScroll: true })
+  } else inventory.value.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
 })
 
-const pending = ref(null)
-const busy = ref(false)
-onBeforeUnmount(() => { pending.value = null })
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
+async function reload() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await Promise.all([refresh(), groups.load()])
+    return !inventoryFailed.value
+  } catch {
+    return false
+  } finally {
+    refreshing.value = false
+  }
+}
+
+async function recheck() {
+  await check.load()
+  if (check.data?.lxc?.ready && !disposed) await reload()
+}
+
+watch(monitoring, monitor => {
+  if (!monitor) check.load()
+  groups.load()
+}, { immediate: true })
+
+function request(kind, item) {
+  if (pending.value || (item && reasonFor(item, kind))) return
+  if ((kind === 'groups' || kind === 'create') && !groups.busy) groups.load()
+  pending.value = {
+    kind, name: item?.name, status: item?.status, groups: item?.groups || [],
+    restore: routeQuery.value.get('restore'), fromSelection: item === selected.value,
+  }
+}
+
+watch(routeQuery, query => {
+  pending.value = null
+  if (query.has('restore') && !monitoring.value) request('create')
+}, { immediate: true })
+
 const blocked = computed(() => {
-  if (!pending.value) return ''
-  if (selected.value?.name !== pending.value.name || selected.value.status !== pending.value.status) {
+  const action = pending.value
+  if (!action || action.kind === 'defaults') return ''
+  if (action.kind === 'create') {
+    if (check.busy) return '正在检查 LXC 环境'
+    return check.data?.lxc?.ready === false ? 'LXC 环境尚未就绪' : ''
+  }
+  const item = containers.value.find(row => row.name === action.name)
+  if (!item || item.status !== action.status || (action.fromSelection && selected.value?.name !== action.name)) {
     return '容器或状态已变化，请取消后重新选择'
   }
-  return stopReason.value
+  return reasonFor(item, action.kind)
 })
+const processCount = computed(() => gpuProcesses.value.filter(process => process.container === pending.value?.name).length)
 
-function requestChange() {
-  if (busy.value || pending.value || stopReason.value) return
-  const { name, status } = selected.value
-  pending.value = { name, status, label: running.value ? '停止' : '启动' }
+function closeDialog() {
+  pending.value = null
+  if (routeQuery.value.has('restore')) go('containers', target.value)
 }
 
-function cancelChange() {
-  if (!busy.value) pending.value = null
+function addGroup(group) {
+  groups.data = { ...groups.data, groups: [...allGroups.value.filter(item => item.id !== group.id), group] }
 }
 
-async function confirmChange() {
-  if (!pending.value || busy.value || blocked.value) return
-  // Keep the exact operation shown in the dialog even if polling replaces the inventory.
-  const { name, status: previous, label } = pending.value
-  busy.value = true
-  try {
-    await api(previous === 'running' ? '/lxc/stop' : '/lxc/start', { method: 'POST', body: { name } })
-    try {
-      await refresh()
-    } catch {
-      toast(`${name} 已${label}，刷新容器列表失败`, true)
-      return
-    }
-    if (inventoryFailed.value) {
-      toast(`${name} 已${label}，刷新容器列表失败`, true)
-      return
-    }
-    if (pending.value) {
-      status.value = 'all'
-      if (!matches.value.some(item => item.name === name)) query.value = ''
-      if (selected.value?.name !== name) go('containers', name)
-    }
-    toast(`${name} 已${label}`)
-  } catch (error) {
-    toast(error.message || `${label}容器失败`, true)
-  } finally {
-    busy.value = false
-    pending.value = null
+async function completed(result, name) {
+  const { kind } = pending.value
+  const route = routeQuery.value
+  pending.value = null
+  if (kind === 'create' && result?.restore) {
+    toast(name + ' 的创建任务已提交')
+    go('storage', 'backups')
+    return
   }
+  if (kind === 'defaults' || kind === 'password') {
+    toast(result?.message || '已保存')
+    return
+  }
+  const success = result?.message || '操作成功'
+  if (kind === 'create') warnings.value = result?.warnings || []
+  const updated = await reload()
+  if (disposed) return
+  if (!updated) {
+    toast(success + '，刷新容器列表失败', true)
+    return
+  }
+  if (routeQuery.value === route && !pending.value) {
+    if (kind === 'delete' && target.value === name) go('containers')
+    else if (name && containers.value.some(item => item.name === name)) {
+      if (!visible.value.some(item => item.name === name)) resetFilters()
+      go('containers', name)
+    }
+  }
+  toast(success)
 }
-
 </script>
 
 <template>
-  <div class="container-view" :class="{ 'has-target': selected && selected.name === target }">
+  <div class="container-view"
+    :class="{ 'has-target': !monitoring && check.data?.lxc?.ready !== false && selected?.name === target }">
     <header class="page-head">
-      <h1>LXC 容器</h1>
-      <div class="tools">
-        <div class="search">
-          <Search :size="16" aria-hidden="true" />
-          <input
-            ref="searchInput"
-            v-model="query"
-            type="search"
-            placeholder="搜索名称或 IP"
-            aria-label="搜索容器名称或 IP"
-          />
-          <Button v-if="query" type="button" variant="ghost" size="icon" aria-label="清空搜索" @click="clearSearch">
-            <X aria-hidden="true" />
-          </Button>
-        </div>
-        <div class="filters" role="group" aria-label="容器状态">
-          <button
-            v-for="filter in filters"
-            :key="filter.value"
-            type="button"
-            :aria-pressed="status === filter.value"
-            @click="status = filter.value"
-          >
-            {{ filter.label }} <span>{{ filter.count }}</span>
-          </button>
+      <div class="title">
+        <h1>LXC 容器</h1>
+        <div class="filters modes" role="group" aria-label="容器视图">
+          <button type="button" :aria-pressed="!monitoring" @click="monitoring && go('containers', target)">管理</button>
+          <button type="button" :aria-pressed="monitoring" @click="!monitoring && go('containers', target + '?monitor=1')">监控</button>
         </div>
       </div>
+      <div v-if="!monitoring" class="page-actions">
+        <Button type="button" variant="outline" @click="request('defaults')"><Settings />默认设置</Button>
+        <Button type="button" variant="outline" :disabled="refreshing || loading" @click="reload">
+          <Refresh :class="{ 'animate-spin': refreshing }" />{{ refreshing ? '刷新中…' : '刷新' }}
+        </Button>
+        <Button type="button" :disabled="check.busy || check.data?.lxc?.ready === false" @click="request('create')">
+          新增容器
+        </Button>
+      </div>
       <Button type="button" class="back" size="sm" variant="outline" @click="go('containers')">
-        <ArrowLeft aria-hidden="true" />返回列表
+        <ArrowLeft />返回列表
       </Button>
     </header>
 
-    <div v-if="selected" class="workspace">
-      <section ref="inventory" class="panel inventory" aria-label="容器列表">
-        <div class="columns list-head" aria-hidden="true">
-          <span>容器名称</span>
-          <span>状态</span>
-          <span class="measurements">
-            <span v-for="metric in metrics" :key="metric.key">{{ metric.label }}</span>
-          </span>
-        </div>
-        <button
-          v-for="item in visible"
-          :key="item.name"
-          type="button"
-          class="columns container-row"
-          :aria-current="item === selected ? 'true' : undefined"
-          aria-controls="container-details"
-          @click="selectContainer(item.name, $event)"
-        >
-          <span class="identity">
-            <span class="box-icon"><Box :size="18" aria-hidden="true" /></span>
-            <span class="identity-text">
-              <strong class="truncate">{{ item.name }}</strong>
-              <span class="truncate muted">{{ item.ip || '—' }}</span>
-            </span>
-          </span>
-          <span class="state" :class="item.status">
-            {{ stateLabels[item.status] }}
-          </span>
-          <span class="measurements">
-            <Tip v-for="metric in readings(item)" :key="metric.key" :text="metric.capacity">
-              <span :class="metric.key">
-                <span class="reading"><span class="metric-name">{{ metric.label }}</span>{{ metric.value }}</span>
-                <span v-if="metric.ratio != null" class="meter"><span :style="{ '--ratio': metric.ratio }"></span></span>
-              </span>
-            </Tip>
-          </span>
-          <ChevronRight class="chevron" :size="15" aria-hidden="true" />
-        </button>
-      </section>
-
-      <section id="container-details" :key="selected.name" class="panel detail" aria-labelledby="container-name">
-        <div class="detail-section">
-          <div class="detail-head">
-            <span class="box-icon"><Box :size="22" aria-hidden="true" /></span>
-            <div class="identity-text">
-              <h2 id="container-name" ref="detailTitle" tabindex="-1">{{ selected.name }}</h2>
-              <span class="state" :class="selected.status">{{ stateLabels[selected.status] }}</span>
-            </div>
-            <Button type="button" size="sm" :variant="running || stopReason ? 'outline' : 'default'"
-              :disabled="!!stopReason || busy" :aria-describedby="stopReason ? 'action-reason' : undefined"
-              aria-haspopup="dialog" @click="requestChange">
-              <Lock v-if="stopReason" aria-hidden="true" />
-              <Power v-else-if="running" aria-hidden="true" />
-              <Play v-else aria-hidden="true" />
-              {{ running ? '停止' : selected.status === 'stopped' ? '启动' : '不可操作' }}
+    <ContainerMonitor v-if="monitoring" :key="target" :name="target" :groups="groups" />
+    <template v-else>
+      <div class="host-info"><HostInfo :check="check" @retry="recheck" /></div>
+      <div v-if="warnings.length" role="status" class="mb-4 flex items-start justify-between gap-2 rounded-lg bg-amber-50 p-3 text-amber-900">
+        <div><p v-for="message in warnings" :key="message">{{ message }}</p></div>
+        <Button type="button" size="icon-xs" variant="ghost" aria-label="关闭提示" @click="warnings = []"><X /></Button>
+      </div>
+      <template v-if="check.data?.lxc?.ready !== false">
+        <div class="tools">
+          <div class="search">
+            <Search :size="16" />
+            <Input ref="searchInput" v-model="query" type="search" placeholder="搜索名称、IP 或分组"
+              aria-label="搜索容器名称、IP 或分组" @keydown.esc="clearSearch" />
+            <Button v-if="query" type="button" variant="ghost" size="icon-sm" aria-label="清空搜索" @click="clearSearch">
+              <X />
             </Button>
           </div>
-          <p v-if="stopReason" id="action-reason" class="muted">{{ stopReason }}</p>
-          <dl class="metadata">
-            <dt>IP 地址</dt>
-            <dd class="ip">
-              <span>{{ selected.ip || '—' }}</span>
-              <Tip v-if="selected.ip" text="复制 IP 地址">
-                <Button type="button" variant="ghost" size="icon" aria-label="复制 IP 地址" @click="copyText(selected.ip, 'IP 地址')">
-                  <Copy aria-hidden="true" />
-                </Button>
-              </Tip>
-            </dd>
-            <template v-if="selected.image"><dt>系统镜像</dt><dd>{{ selected.image }}</dd></template>
-            <template v-if="selected.arch"><dt>架构</dt><dd>{{ selected.arch }}</dd></template>
-            <template v-if="selected.storagePool"><dt>存储池</dt><dd>{{ selected.storagePool }}</dd></template>
-          </dl>
-        </div>
-
-        <div class="detail-section resources">
-          <div class="section-head">
-            <h3>资源使用</h3>
-            <Button type="button" size="sm" variant="ghost" @click="go('gpu', String(gpuUsage[0]?.index ?? ''))">
-              显卡监控 <ArrowUpRight aria-hidden="true" />
-            </Button>
-          </div>
-          <div v-for="metric in readings(selected)" :key="metric.key" :class="metric.key">
-            <div class="resource-line">
-              <component :is="metric.icon" :size="15" aria-hidden="true" />
-              {{ metric.label }}
-              <span class="capacity">{{ metric.capacity }}</span>
-              <strong>{{ metric.value }}</strong>
-            </div>
-            <span v-if="metric.ratio != null" class="meter"><span :style="{ '--ratio': metric.ratio }"></span></span>
-          </div>
-          <div v-if="gpuUsage.length" class="gpu-list">
-            <button
-              v-for="gpu in gpuUsage"
-              :key="gpu.index"
-              class="link-row"
-              type="button"
-              @click="go('gpu', String(gpu.index))"
-            >
-              <Gpu :size="16" aria-hidden="true" />
-              GPU {{ gpu.index }}
-              <span class="truncate muted">{{ gpu.name }}</span>
-              <span class="gpu-memory"><span class="sr-only">显存</span>{{ formatSize(gpu.used) }}</span>
-              <ArrowUpRight :size="15" aria-hidden="true" />
+          <div class="filters states" role="group" aria-label="容器状态">
+            <button v-for="filter in filters" :key="filter.value" type="button"
+              :aria-pressed="status === filter.value" @click="status = filter.value">
+              {{ filter.label }} <span>{{ filter.count }}</span>
             </button>
           </div>
+          <div class="sort-tools">
+            <Popover v-model:open="groupOpen">
+              <PopoverTrigger as-child>
+                <Button type="button" variant="outline" :class="{ filtered: groupIds.length }">
+                  <Sliders />分组筛选 <span v-if="groupIds.length">{{ groupIds.length }}</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" class="grid w-72 gap-3" :collision-padding="8">
+                <div class="flex items-center justify-between gap-2">
+                  <h3>分组筛选</h3>
+                  <Button type="button" variant="ghost" size="sm" @click="groupIds = []">重置</Button>
+                </div>
+                <div v-if="groups.error" role="alert" class="flex items-center justify-between gap-2 text-destructive">
+                  <span>{{ groups.error }}</span>
+                  <Button type="button" size="sm" variant="outline" @click="groups.load()">重试</Button>
+                </div>
+                <div class="group-filters" role="group" aria-label="容器分组">
+                  <button type="button" :aria-pressed="groupIds.includes('*')" @click="toggleGroup('*')">
+                    <GroupTag :group="{ name: '未分组' }" />
+                  </button>
+                  <button v-for="group in allGroups" :key="group.id" type="button"
+                    :aria-pressed="groupIds.includes(group.id)" @click="toggleGroup(group.id)">
+                    <GroupTag :group="group" />
+                  </button>
+                </div>
+                <Button type="button" size="sm" @click="groupOpen = false">查看 {{ visible.length }} 个容器</Button>
+              </PopoverContent>
+            </Popover>
+            <Choice :model-value="sort" :options="sortOptions" label="排序字段" @update:model-value="orderBy" />
+            <Tip v-if="sort !== 'default'" :text="descending ? '改为升序' : '改为降序'">
+              <Button type="button" variant="outline" size="icon" :aria-label="descending ? '改为升序' : '改为降序'"
+                @click="orderBy(sort)">
+                <ArrowDown v-if="descending" /><ArrowUp v-else />
+              </Button>
+            </Tip>
+          </div>
         </div>
 
-        <div class="detail-section experiments">
-          <h3>关联实验 <span class="muted">{{ related.length }}</span></h3>
-          <button
-            v-for="job in related"
-            :key="job.id"
-            type="button"
-            class="link-row"
-            @click="go('experiments', job.id)"
-          >
-            <span class="identity-text">
-              <Tip :text="job.name"><strong class="truncate">{{ job.name }}</strong></Tip>
-              <span class="truncate muted">
-                {{ job.stage }}<template v-if="job.total">{{ job.stage ? ' · ' : '' }}{{ job.step }} / {{ job.total }}</template>
-              </span>
-            </span>
-            <span class="state" :class="job.status">{{ statusLabel[job.status] || job.status }}</span>
-            <ChevronRight :size="15" aria-hidden="true" />
-          </button>
-          <p v-if="!related.length" class="muted">暂无关联实验</p>
+        <div v-if="selected" class="workspace">
+          <section ref="inventory" class="panel inventory" aria-label="容器列表">
+            <div class="columns list-head">
+              <button type="button" @click="orderBy('name')">容器名称</button>
+              <button type="button" @click="orderBy('state')">状态</button>
+              <div class="measurements">
+                <button v-for="metric in metrics" :key="metric.key" type="button" @click="orderBy(metric.key)">
+                  {{ metric.label }}
+                </button>
+              </div>
+            </div>
+            <div v-for="item in visible" :key="item.name" class="row">
+              <button type="button" class="columns container-row" :aria-current="item === selected ? 'true' : undefined"
+                aria-controls="container-details" @click="selectContainer(item.name, $event)">
+                <span class="identity">
+                  <span class="box-icon"><Box :size="18" /></span>
+                  <span class="identity-text">
+                    <Tip :text="item.name"><strong class="truncate">{{ item.name }}</strong></Tip>
+                    <Tip :text="[item.ip, item.ipv6].filter(Boolean).join(' · ')">
+                      <span class="truncate muted">{{ [item.ip, item.ipv6].filter(Boolean).join(' · ') || '—' }}</span>
+                    </Tip>
+                    <span v-if="item.storagePool || item.groups?.length" class="group-summary">
+                      <span v-if="item.storagePool" class="truncate muted">{{ item.storagePool }}</span>
+                      <GroupTag v-for="group in item.groups?.slice(0, 2)" :key="group.id" :group="group" />
+                      <Tip v-if="item.groups?.length > 2" :text="item.groups.map(group => group.name).join('、')">
+                        <span class="muted">+{{ item.groups.length - 2 }}</span>
+                      </Tip>
+                    </span>
+                  </span>
+                </span>
+                <span class="state" :class="item.status">{{ stateLabels[item.status] }}</span>
+                <span class="measurements">
+                  <Tip v-for="metric in readings(item)" :key="metric.key" :text="metric.capacity">
+                    <span :class="metric.key">
+                      <span class="reading"><span class="metric-name">{{ metric.label }}</span>{{ metric.value }}</span>
+                      <span v-if="metric.ratio != null" class="meter"><span :style="{ '--ratio': metric.ratio }"></span></span>
+                    </span>
+                  </Tip>
+                </span>
+              </button>
+              <ContainerActions compact :item="item" :disabled="!!inventoryReason || item.status === 'unknown'"
+                :reason="reasonFor(item, 'delete')" @request="request($event, item)" />
+            </div>
+          </section>
+
+          <section id="container-details" :key="selected.name" class="panel detail" aria-labelledby="container-name">
+            <div class="detail-section">
+              <div class="detail-head">
+                <span class="box-icon"><Box :size="22" /></span>
+                <div class="identity-text">
+                  <h2 id="container-name" ref="detailTitle" tabindex="-1">{{ selected.name }}</h2>
+                  <span class="state" :class="selected.status">
+                    {{ selected.status === 'unknown' ? selected.state || '未知' : stateLabels[selected.status] }}
+                  </span>
+                </div>
+                <Button type="button" size="sm" :variant="running || stopReason ? 'outline' : 'default'"
+                  :disabled="!!stopReason" :aria-describedby="stopReason ? 'action-reason' : undefined"
+                  aria-haspopup="dialog" @click="request(powerKind, selected)">
+                  <Lock v-if="stopReason" />
+                  <Power v-else-if="running" />
+                  <Play v-else />
+                  {{ running ? '停止' : selected.status === 'stopped' ? '启动' : '不可操作' }}
+                </Button>
+              </div>
+              <p v-if="stopReason" id="action-reason" class="muted">{{ stopReason }}</p>
+              <div class="detail-actions">
+                <Button type="button" size="sm" variant="outline" :disabled="!!reasonFor(selected, 'config')"
+                  @click="request('config', selected)">配置</Button>
+                <Button type="button" size="sm" variant="outline" :disabled="!!reasonFor(selected, 'groups')"
+                  @click="request('groups', selected)">分配分组</Button>
+                <ContainerActions :item="selected" :disabled="!!inventoryReason || selected.status === 'unknown'"
+                  :reason="reasonFor(selected, 'delete')" @request="request($event, selected)" />
+              </div>
+              <dl class="metadata">
+                <dt>分组</dt>
+                <dd class="group-list">
+                  <GroupTag v-for="group in selected.groups" :key="group.id" :group="group" />
+                  <span v-if="!selected.groups?.length" class="muted">未分组</span>
+                </dd>
+                <template v-for="field in ['ipv4', 'ipv6']" :key="field">
+                  <dt>{{ field === 'ipv4' ? 'IPv4' : 'IPv6' }}</dt>
+                  <dd class="ip">
+                    <span>{{ selected[field] || '—' }}</span>
+                    <Tip v-if="selected[field]" :text="'复制 ' + selected[field]">
+                      <Button type="button" variant="ghost" size="icon-xs" :aria-label="field === 'ipv4' ? '复制 IPv4 地址' : '复制 IPv6 地址'"
+                        @click="copyText(selected[field], 'IP 地址')"><Copy /></Button>
+                    </Tip>
+                  </dd>
+                </template>
+                <template v-if="ssh">
+                  <dt>SSH</dt>
+                  <dd>
+                    <Tip :text="ssh">
+                      <button class="ssh" type="button" aria-label="复制 SSH 命令" @click="copyText(ssh, 'SSH 命令')">
+                        <Terminal :size="14" /><span class="truncate">{{ ssh }}</span><Copy :size="13" />
+                      </button>
+                    </Tip>
+                  </dd>
+                </template>
+                <template v-if="selected.image"><dt>系统镜像</dt><dd>{{ selected.image }}</dd></template>
+                <template v-if="selected.arch"><dt>架构</dt><dd>{{ selected.arch }}</dd></template>
+                <template v-if="selected.profiles"><dt>配置集</dt><dd>{{ selected.profiles }}</dd></template>
+                <template v-if="selected.storagePool"><dt>存储池</dt><dd>{{ selected.storagePool }}</dd></template>
+              </dl>
+            </div>
+
+            <div class="detail-section resources">
+              <div class="section-head">
+                <h3>资源使用</h3>
+                <Button type="button" size="sm" variant="ghost" @click="go('containers', selected.name + '?monitor=1')">
+                  <Activity />历史趋势
+                </Button>
+              </div>
+              <div v-for="metric in readings(selected)" :key="metric.key" :class="metric.key">
+                <div class="resource-line">
+                  <component :is="metric.icon" :size="15" aria-hidden="true" />
+                  {{ metric.label }}
+                  <span class="capacity">{{ metric.capacity }}</span>
+                  <strong>{{ metric.value }}</strong>
+                </div>
+                <span v-if="metric.ratio != null" class="meter"><span :style="{ '--ratio': metric.ratio }"></span></span>
+              </div>
+              <div class="section-head">
+                <h3>GPU 进程 <span class="muted">{{ gpuStatus.processQueryFailed ? '采集失败' : liveProcesses.length }}</span></h3>
+                <Button type="button" size="sm" variant="ghost" @click="go('gpu', String(gpuUsage[0]?.index ?? ''))">
+                  显卡监控 <ArrowUpRight />
+                </Button>
+              </div>
+              <div v-if="gpuUsage.length" class="gpu-list">
+                <button
+                  v-for="gpu in gpuUsage"
+                  :key="gpu.index"
+                  class="link-row"
+                  type="button"
+                  @click="go('gpu', String(gpu.index))"
+                >
+                  <Gpu :size="16" aria-hidden="true" />
+                  GPU {{ gpu.index }}
+                  <span class="truncate muted">{{ gpu.name }}</span>
+                  <span class="gpu-memory"><span class="sr-only">显存</span>{{ formatSize(gpu.used) }}</span>
+                  <ArrowUpRight :size="15" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div class="detail-section experiments">
+              <h3>关联实验 <span class="muted">{{ related.length }}</span></h3>
+              <button
+                v-for="job in related"
+                :key="job.id"
+                type="button"
+                class="link-row"
+                @click="go('experiments', job.id)"
+              >
+                <span class="identity-text">
+                  <Tip :text="job.name"><strong class="truncate">{{ job.name }}</strong></Tip>
+                  <span class="truncate muted">
+                    {{ job.stage }}<template v-if="job.total">{{ job.stage ? ' · ' : '' }}{{ job.step }} / {{ job.total }}</template>
+                  </span>
+                </span>
+                <span class="state" :class="job.status">{{ statusLabel[job.status] || job.status }}</span>
+                <ChevronRight :size="15" aria-hidden="true" />
+              </button>
+              <p v-if="!related.length" class="muted">暂无关联实验</p>
+            </div>
+          </section>
         </div>
-      </section>
-    </div>
 
-    <div v-else class="panel empty">
-      <Box :size="25" aria-hidden="true" />
-      <p v-if="loading" role="status">正在读取容器列表…</p>
-      <p v-else-if="inventoryFailed" role="status">容器列表读取失败</p>
-      <p v-else-if="missingTarget" role="status">未找到该容器</p>
-      <p v-else role="status">{{ containers.length ? '没有符合条件的容器' : '暂无容器' }}</p>
-      <Button v-if="!loading && inventoryFailed" type="button" size="sm" variant="outline" @click="refresh()">
-        重新读取
-      </Button>
-      <Button v-else-if="!loading && (containers.length || missingTarget)" type="button" size="sm" variant="outline"
-        @click="missingTarget ? go('containers') : resetFilters()">
-        {{ missingTarget ? '返回列表' : '清除筛选' }}
-      </Button>
-    </div>
-
-    <Dialog :open="!!pending" @update:open="open => { if (!open) cancelChange() }">
-      <DialogContent v-if="pending" :show-close-button="false" class="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>确认{{ pending.label }}容器？</DialogTitle>
-          <DialogDescription class="leading-relaxed [overflow-wrap:anywhere]">
-            即将{{ pending.label }}容器 <strong class="text-foreground">{{ pending.name }}</strong>。
-            <template v-if="pending.status === 'running'">
-              停止后，容器内的进程将结束，未保存的工作可能丢失。
-              <span v-if="!busy && !blocked && liveProcesses.length" class="mt-2 block text-destructive">
-                当前检测到 {{ liveProcesses.length }} 条 GPU 进程记录。
-              </span>
-            </template>
-          </DialogDescription>
-        </DialogHeader>
-        <p v-if="!busy && blocked" class="text-sm text-destructive" role="alert">{{ blocked }}</p>
-        <DialogFooter>
-          <Button type="button" variant="outline" :disabled="busy" @click="cancelChange">取消</Button>
-          <Button type="button" :variant="pending.status === 'running' ? 'destructive' : 'default'"
-            :disabled="busy || !!blocked" @click="confirmChange">
-            {{ busy ? `正在${pending.label}…` : `确认${pending.label}` }}
+        <div v-else class="panel empty">
+          <Box :size="25" aria-hidden="true" />
+          <p v-if="loading" role="status">正在读取容器列表…</p>
+          <p v-else-if="inventoryFailed" role="status">容器列表读取失败</p>
+          <p v-else-if="missingTarget" role="status">未找到该容器</p>
+          <p v-else role="status">{{ containers.length ? '没有符合条件的容器' : '暂无容器' }}</p>
+          <Button v-if="!loading && inventoryFailed" type="button" size="sm" variant="outline" :disabled="refreshing" @click="reload">
+            重新读取
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          <Button v-else-if="!loading && (containers.length || missingTarget)" type="button" size="sm" variant="outline"
+            @click="missingTarget ? go('containers') : resetFilters()">
+            {{ missingTarget ? '返回列表' : '清除筛选' }}
+          </Button>
+        </div>
+      </template>
+    </template>
+
+    <ContainerDialog v-if="pending" :key="pending.restore || pending.kind" :request="pending" :groups="groups"
+      :blocked="blocked" :process-count="processCount"
+      @created="addGroup" @close="closeDialog" @done="completed" />
   </div>
 </template>
 
@@ -394,17 +578,34 @@ async function confirmChange() {
   color: var(--text);
 }
 
+.title, .page-actions, .sort-tools, .detail-actions, .group-summary, .group-list,
 .tools, .search, .filters, .identity, .state, .detail-head, .section-head,
 .ip, .resource-line, .link-row {
   display: flex;
   align-items: center;
 }
 
-.tools { gap: 12px; }
+.title { gap: 16px; }
+.tools { flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.sort-tools { gap: 7px; margin-left: auto; }
+.sort-tools :deep([data-slot=select-trigger]) { min-width: 108px; font-size: 13px; }
+.sort-tools .filtered { color: var(--accent); border-color: #93cbd4; }
+.page-actions, .detail-actions { flex-wrap: wrap; gap: 8px; }
+.detail-actions { margin-top: 14px; }
+.detail-actions :deep([data-slot=button]) { flex: 1; }
+.group-filters { display: flex; gap: 6px; flex-wrap: wrap; max-height: min(32dvh, 220px); overflow: auto; margin: -3px; padding: 3px; }
+.group-filters button { display: flex; max-width: 100%; border-radius: 6px; }
+.group-summary, .group-list { gap: 4px; min-width: 0; }
+.group-summary > * { min-width: 0; }
+.group-list { flex-wrap: wrap; justify-content: flex-end; }
+.group-list :deep(.truncate) { white-space: normal; overflow-wrap: anywhere; }
+.ssh { display: inline-flex; max-width: 100%; align-items: center; gap: 6px; color: var(--accent); }
+.ssh:hover { color: var(--text); }
 .page-head .back { display: none; }
 
 .search {
-  width: 236px;
+  flex: 1 1 195px;
+  max-width: 330px;
   height: 36px;
   gap: 8px;
   padding-left: 11px;
@@ -428,6 +629,7 @@ async function confirmChange() {
   padding: 0;
   border: 0;
   outline: none;
+  box-shadow: none;
   font: inherit;
   font-size: 13px;
   color: var(--text);
@@ -496,10 +698,10 @@ async function confirmChange() {
 
 .columns {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1.2fr) 15px;
+  grid-template-columns: minmax(0, 1fr) 61px minmax(0, 1.2fr);
   align-items: center;
   gap: clamp(12px, 2.6cqi, 24px);
-  padding-inline: clamp(14px, 3cqi, 22px);
+  padding-inline: clamp(14px, 3cqi, 22px) 48px;
 }
 
 .list-head {
@@ -510,12 +712,11 @@ async function confirmChange() {
   font-weight: 500;
 }
 
-.container-row {
-  width: 100%;
-  min-height: 70px;
-  padding-block: 12px;
-  border-top: 1px solid var(--line);
-}
+.list-head button { text-align: left; }
+.list-head button:hover { color: var(--text); }
+.row { position: relative; border-top: 1px solid var(--line); }
+.row :deep([data-slot=button]) { position: absolute; right: 9px; top: 50%; translate: 0 -50%; color: var(--muted); }
+.container-row { width: 100%; min-height: 70px; padding-block: 12px; }
 
 .identity, .detail-head { gap: 11px; }
 .identity, .identity-text, .detail { min-width: 0; }
@@ -603,7 +804,6 @@ async function confirmChange() {
   transition: transform 180ms ease-out;
 }
 
-.chevron { color: #9da2ab; }
 .container-row:hover, .link-row:hover { background: var(--soft); }
 .detail-head .box-icon {
   color: var(--accent);
@@ -615,13 +815,14 @@ async function confirmChange() {
     box-shadow: inset 3px 0 var(--accent);
     background: #f1f8f9;
   }
-  .container-row[aria-current] .chevron { color: var(--accent); }
   .container-row[aria-current] .box-icon { color: var(--accent); background: #e2f1f3; }
 }
 
 .detail {
   position: sticky;
-  top: 0;
+  top: 10px;
+  max-height: calc(100dvh - 44px);
+  overflow: auto;
   animation: detail-in 180ms ease-out;
 }
 
@@ -737,33 +938,41 @@ async function confirmChange() {
 @container inventory (max-width: 535px) {
   .list-head { display: none; }
   .container-row {
-    grid-template-columns: minmax(0, 1fr) auto 15px;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 13px 8px;
-    padding-block: 15px;
+    padding: 14px;
   }
-  .list-head + .container-row { border-top: 0; }
+  .list-head + .row { border-top: 0; }
+  .row :deep([data-slot=button]) { top: 14px; translate: none; }
+  .row .state { margin-right: 35px; }
   .measurements { grid-column: 1 / -1; grid-row: 2; }
   .reading { font-size: 12px; }
 }
 
 @container containers (max-width: 739px) {
   .tools { width: 100%; }
-  .search { flex: 1; min-width: 0; }
+  .search { min-width: 0; max-width: none; }
   .search input { font-size: 16px; }
   .search input::placeholder { font-size: 13px; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
-  .detail { position: static; display: none; }
+  .detail { position: static; display: none; overflow: visible; max-height: none; }
   .has-target .detail { display: block; }
-  .has-target .tools, .has-target .inventory { display: none; }
+  .has-target .page-actions, .has-target .tools, .has-target .inventory, .has-target .host-info { display: none; }
   .has-target .page-head .back { display: inline-flex; }
 }
 
 @container containers (max-width: 505px) {
-  .tools { flex-direction: column; gap: 10px; }
+  .title { gap: 10px; }
+  .title .modes button { padding-inline: 9px; }
+  .tools { gap: 8px; }
+  .page-actions, .sort-tools { width: 100%; gap: 6px; }
+  .page-actions > button { flex: 1; padding-inline: 7px; gap: 5px; }
+  .sort-tools :deep([data-slot=select-trigger]) { flex: 1; }
   .search { width: 100%; flex: none; }
-  .filters { width: 100%; }
-  .filters button { flex: 1; padding-inline: 4px; }
-  .filters:has(button:nth-child(4)) button { font-size: 12px; padding-inline: 2px; }
+  .states { width: 100%; }
+  .states button { flex: 1; padding-inline: 4px; }
+  .states:has(button:nth-child(4)) button { font-size: 12px; padding-inline: 2px; }
+  .has-target .modes { display: none; }
   .detail-section { padding: 16px; }
 }
 
@@ -773,7 +982,9 @@ async function confirmChange() {
 }
 
 @container containers (max-width: 330px) {
-  .detail-head .box-icon { display: none; }
+  .detail-head .box-icon, .page-actions svg { display: none; }
+  .detail-actions { gap: 5px; }
+  .detail-actions :deep([data-slot=button]) { padding-inline: 7px; }
   .detail-head { gap: 6px; }
   .detail h2 { font-size: 16px; }
   .resource-line { gap: 4px; }

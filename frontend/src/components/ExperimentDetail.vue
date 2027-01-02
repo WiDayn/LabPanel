@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import {
-  ArrowUpRight, Box, Check, ChevronDown, ChevronRight, Clock, Copy, FileText, Folder, Gpu,
+  ArrowUpRight, Box, Check, ChevronDown, ChevronRight, Clock, Copy, FileText, Folder, Gpu, Info,
   Pencil, Timer, X,
 } from '@/icons'
 import { Button } from '@/components/ui/button'
@@ -11,6 +11,7 @@ import { containers, duration, go, gpus, now, statusLabel, toast, updateNote } f
 import { copyText } from '@/lib/copy'
 import { cardColor, formatMemory } from '@/lib/telemetry'
 import ExperimentTrend from './ExperimentTrend.vue'
+import Tip from './Tip.vue'
 
 const props = defineProps({ job: { type: Object, required: true } })
 const emit = defineEmits(['edit'])
@@ -47,11 +48,24 @@ const elapsed = computed(() => {
   const end = status === 'running' ? serverNow.value : (endedAt || lastReport)
   return startedAt > 0 && end >= startedAt ? duration(end - startedAt) : '—'
 })
+const estimateSources = {
+  reporter: '实验端上报的全程剩余时间',
+  rate: '根据当前阶段的实际推进速度动态估算',
+  history: '根据相同容器、目录、名称及阶段的最近成功实验耗时中位数估算',
+  stages: '按当前阶段的进度，假设后续阶段耗时相近。不同阶段工作量差异较大时误差会增加。',
+}
 const estimate = computed(() => {
-  const { status, eta, stageEta } = props.job
-  if (status !== 'running') return null
-  if (eta > serverNow.value) return { time: eta, label: '预计实验完成' }
-  if (stageEta > serverNow.value) return { time: stageEta, label: '预计阶段结束' }
+  const { status, eta, stageEta, estimateSource, lastReport } = props.job
+  if (status !== 'running' || serverNow.value - lastReport > 90000) return null
+  if (eta > serverNow.value) {
+    const label = estimateSource === 'stages' ? '全程粗估' : '预计实验完成'
+    let explanation = estimateSources[estimateSource] || ''
+    if (stageEta > serverNow.value && stageEta !== eta) {
+      explanation += ' · 预计当前阶段结束 ' + timestamp(stageEta)
+    }
+    return { time:eta, label, explanation }
+  }
+  if (stageEta > serverNow.value) return { time:stageEta, label:'预计阶段结束', explanation:estimateSources.rate }
   return null
 })
 
@@ -187,7 +201,12 @@ async function save() {
         <dd>{{ elapsed }}</dd>
       </div>
       <div>
-        <dt><Clock :size="14" />{{ live ? (estimate?.label || '预计完成') : '结束时间' }}</dt>
+        <dt>
+          <Clock :size="14" />{{ live ? (estimate?.label || '预计完成') : '结束时间' }}
+          <Tip v-if="estimate?.explanation" :text="estimate.explanation">
+            <button class="estimate-info" aria-label="预计时间依据"><Info :size="14" /></button>
+          </Tip>
+        </dt>
         <dd v-if="estimate" class="time">
           <time>{{ timestamp(estimate.time) }}</time>
           <small>剩余 {{ duration(estimate.time - serverNow) }}</small>
@@ -295,6 +314,8 @@ li[aria-current] .number { background:var(--status-ink); color:white; border-col
 .metrics > div { padding:clamp(12px,1.7vh,19px) clamp(11px,2.4cqw,22px); min-width:0; }
 .metrics > div + div { border-left:1px solid var(--line); }
 dt { color:var(--muted); gap:7px; font-size:12px; }
+.estimate-info { display:grid; place-items:center; padding:4px; margin:-4px; color:var(--muted); }
+.estimate-info:hover { color:var(--accent); }
 dd { letter-spacing:-.035em; font-size:clamp(18px,3.55cqw,26px); font-weight:500; margin-top:6px; line-height:1.3; overflow-wrap:anywhere; }
 dd.time { font-size:clamp(14px,2.45cqw,19px); letter-spacing:-.02em; }
 dd small { display:block; color:var(--muted); font-size:12px; margin-top:3px; font-weight:400; letter-spacing:0; }
@@ -355,7 +376,7 @@ tbody:last-child tr:last-child td { padding-bottom:5px; }
 }
 @container (width < 375px) {
   .metrics > div { padding:10px 6px; }
-  dt svg,.card-link svg { display:none; }
+  dt > svg,.card-link svg { display:none; }
   th,td { padding-inline:3px; font-size:11px; }
   .job-heading { flex-wrap:wrap; }
 }

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +23,11 @@ func TestCompanionRouting(t *testing.T) {
 			w.Write([]byte(`{"username":"operator"}`))
 		case "/api/gpu/monitor?range=24h":
 			w.WriteHeader(http.StatusNoContent)
+		case "/api/lxc/delete", "/api/lxc/storage/mounts/test/data", "/api/docker/images", "/api/proxies", "/api/documents/42", "/api/lxc/backup-status":
+			w.WriteHeader(http.StatusNoContent)
+		case "/api/experiments":
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`[{"id":1,"name":"a-b-c","state":"运行中","step":1,"stages":["prepare","train"],"total":10,"value":2,"updated":100,"serverTime":101,"estimatedStageAt":180}]`))
 		default:
 			t.Errorf("unexpected upstream route %s", r.URL)
 			w.WriteHeader(http.StatusNotFound)
@@ -46,7 +52,17 @@ func TestCompanionRouting(t *testing.T) {
 		{"POST", "/api/system-update/apply", "Bearer expired", 401},
 		// Invalid source fails locally, without starting a deployment or calling the main updater.
 		{"POST", "/api/system-update/apply", "Bearer fixture", 500},
-		{"DELETE", "/api/lxc/delete", "Bearer fixture", 404},
+		{"DELETE", "/api/lxc/delete", "Bearer fixture", 204},
+		{"PUT", "/api/lxc/storage/mounts/test/data", "Bearer fixture", 204},
+		{"GET", "/api/lxc/backup-status", "Bearer fixture", 204},
+		{"DELETE", "/api/docker/images", "Bearer fixture", 204},
+		{"GET", "/api/proxies", "Bearer fixture", 204},
+		{"GET", "/api/documents/42", "Bearer fixture", 204},
+		{"GET", "/api/experiments/instructions", "Bearer expired", 401},
+		{"GET", "/api/experiments/instructions", "Bearer fixture", 200},
+		{"GET", "/api/experiments", "Bearer fixture", 200},
+		{"GET", "/api/other", "Bearer fixture", 404},
+		{"POST", "/api/lxc/delete", "Bearer fixture", 404},
 	} {
 		r, err := http.NewRequest(tc.method, server.URL+tc.path, strings.NewReader(`{"source":"unknown"}`))
 		if err != nil {
@@ -56,6 +72,14 @@ func TestCompanionRouting(t *testing.T) {
 		response, err := server.Client().Do(r)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if tc.path == "/api/experiments" {
+			var runs []struct {
+				End int64 `json:"estimatedFinishAt"`
+			}
+			if err := json.NewDecoder(response.Body).Decode(&runs); err != nil || len(runs) != 1 || runs[0].End != 280 {
+				t.Errorf("companion did not estimate full run %v %v", runs, err)
+			}
 		}
 		response.Body.Close()
 		if response.StatusCode != tc.status {

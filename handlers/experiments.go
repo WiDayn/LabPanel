@@ -6,6 +6,8 @@ import (
 )
 
 func ExperimentRoutes(auth *gin.RouterGroup, gateway *Gateway) {
+	guideRoutes(auth, "http://"+reportingHost)
+	var board service.BoardEstimator
 	auth.GET("/experiments/active", func(c *gin.Context) {
 		runs, err := service.Experiments(true)
 		if err != nil {
@@ -26,6 +28,7 @@ func ExperimentRoutes(auth *gin.RouterGroup, gateway *Gateway) {
 			c.JSON(500, gin.H{"error": "实验读取失败"})
 			return
 		}
+		board.Apply(runs)
 		c.JSON(200, runs)
 	})
 	auth.PUT("/experiments/:id/note", func(c *gin.Context) {
@@ -42,7 +45,6 @@ func ExperimentRoutes(auth *gin.RouterGroup, gateway *Gateway) {
 		}
 		c.Status(204)
 	})
-	auth.GET("/experiments/skill", func(c *gin.Context) { c.Data(200, "text/markdown; charset=utf-8", skill) })
 	auth.GET("/experiments/reporting", func(c *gin.Context) {
 		c.JSON(200, gateway.status(c.Query("check") == "1"))
 	})

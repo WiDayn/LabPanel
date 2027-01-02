@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from 'vue'
 import { ChevronDown, ChevronRight, Copy } from '@/icons'
 import { Button } from '@/components/ui/button'
-import { go, gpus, gpuProcesses } from '@/lib/lab'
+import { go, gpus, gpuProcesses, gpuStatus } from '@/lib/lab'
 import { formatMemory, validLimit, percent } from '@/lib/telemetry'
 import { copyText } from '@/lib/copy'
 
@@ -36,7 +36,7 @@ function select(gpu) {
 }
 
 // Reveal a selection made elsewhere without moving the surrounding page.
-watch([open, () => props.selected?.index], () => {
+watch([frame, open, () => props.selected?.index], () => {
   const row = frame.value?.querySelector('.selected')
   if (!row) return
   const box = frame.value
@@ -108,12 +108,12 @@ function readings({ util, temp, targetTemp, maxTemp, power, maxPower, memory, to
             <td v-for="(reading, key) in readings(gpu)" :key="key" :class="[key, reading.tone]" :data-label="labels[key]">
               {{ reading.text }}<span v-if="key === 'power' && validLimit(gpu.maxPower)" class="limit"> / {{ format(gpu.maxPower, ' W') }}</span>
               <div v-if="reading.percent !== null" class="track" role="meter" :aria-label="labels[key]"
-                :aria-valuenow="Math.round(reading.percent)" aria-valuemin="0" aria-valuemax="100">
+                :aria-valuenow="Math.round(reading.percent)" :aria-valuetext="reading.text" aria-valuemin="0" aria-valuemax="100">
                 <i :style="{ width: reading.percent + '%' }"></i>
               </div>
             </td>
             <td v-if="showFan" class="extra" data-label="风扇">{{ validFan(gpu) ? format(gpu.fan, '%') : '—' }}</td>
-            <td class="extra" data-label="进程">{{ counts[gpu.index] || 0 }}</td>
+            <td class="extra" data-label="进程">{{ gpuStatus.processQueryFailed ? '—' : counts[gpu.index] || 0 }}</td>
           </tr>
           <tr v-if="expanded.has(deviceKey(gpu))" :id="id + '-' + gpu.index" class="details">
             <td :colspan="showFan ? 7 : 6">
@@ -121,8 +121,8 @@ function readings({ util, temp, targetTemp, maxTemp, power, maxPower, memory, to
                 <div><dt>型号</dt><dd>{{ gpu.name || '—' }}</dd></div>
                 <div><dt>显存容量</dt><dd>{{ formatMemory(gpu.total) }}</dd></div>
                 <div class="detail-limit"><dt>功率上限</dt><dd>{{ format(gpu.maxPower, ' W') }}</dd></div>
-                <div><dt>温控目标</dt><dd>{{ format(gpu.targetTemp, ' °C') }}</dd></div>
-                <div><dt>温度上限</dt><dd>{{ format(gpu.maxTemp, ' °C') }}</dd></div>
+                <div><dt>温控目标</dt><dd>{{ validLimit(gpu.targetTemp) ? format(gpu.targetTemp, ' °C') : '—' }}</dd></div>
+                <div><dt>温度上限</dt><dd>{{ validLimit(gpu.maxTemp) ? format(gpu.maxTemp, ' °C') : '—' }}</dd></div>
                 <div><dt>UUID</dt><dd><code>{{ gpu.uuid || '—' }}</code></dd>
                   <button v-if="gpu.uuid" type="button" class="icon-btn" :aria-label="'复制 GPU ' + gpu.index + ' UUID'" @click="copyText(gpu.uuid,'UUID')"><Copy :size="13" /></button>
                 </div>

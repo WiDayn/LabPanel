@@ -1,21 +1,35 @@
 <script setup>
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { defineAsyncComponent, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Menu, Search, Check, CircleAlert, Spinner } from '@/icons'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import Sidebar from './components/Sidebar.vue'
 import SearchBox from './components/SearchBox.vue'
 import Experiments from './views/Experiments.vue'
-import Overview from './views/Overview.vue'
-import Gpu from './views/Gpu.vue'
-import Containers from './views/Containers.vue'
-import Settings from './views/Settings.vue'
 import Login from './views/Login.vue'
-import { message, warning, now, page, appTitle, signedOut, loading, refreshError, refresh } from '@/lib/lab'
+import { message, warning, now, page, pages, appTitle, signedOut, loading, refreshError, refresh } from '@/lib/lab'
 import { manualCopy } from '@/lib/copy'
 
-const views = {experiments:Experiments, overview:Overview, gpu:Gpu, containers:Containers, settings:Settings}
-const titles = {experiments:'实验看板', overview:'整机概览', gpu:'显卡监控', containers:'LXC 容器', settings:'系统设置'}
+function lazyView(loader) {
+  return defineAsyncComponent({
+    loader, timeout: 25000,
+    loadingComponent: () => h('div', { class:'loading', role:'status' }, [h(Spinner, { class:'animate-spin' }), '正在载入']),
+    errorComponent: () => h('div', { class:'poll-error', role:'alert' }, [
+      '页面载入失败', h('button', { onClick:() => location.reload() }, '重新载入'),
+    ]),
+  })
+}
+const views = {
+  experiments: Experiments,
+  overview: lazyView(() => import('./views/Overview.vue')),
+  gpu: lazyView(() => import('./views/Gpu.vue')),
+  containers: lazyView(() => import('./views/Containers.vue')),
+  settings: lazyView(() => import('./views/Settings.vue')),
+  storage: lazyView(() => import('./views/Storage.vue')),
+  docker: lazyView(() => import('./views/Docker.vue')),
+  frp: lazyView(() => import('./views/Frp.vue')),
+  documents: lazyView(() => import('./views/Documents.vue')),
+}
 const drawer = ref(false)
 const finder = ref(false)
 const main = ref(null)
@@ -33,7 +47,7 @@ function onKey(e) {
   }
 }
 watch([page,appTitle,signedOut], () => {
-  document.title = (signedOut.value ? '登录' : titles[page.value]) + ' · ' + appTitle.value + ' Preview'
+  document.title = (signedOut.value ? '登录' : pages[page.value]) + ' · ' + appTitle.value + ' Preview'
 }, {immediate:true})
 watch(page, () => main.value?.scrollTo(0,0))
 watch(signedOut, value => {

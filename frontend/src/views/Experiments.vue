@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import {
   ArrowLeft, ChevronRight, Copy, Eye, CodeDocument, Flask, Inbox, Spinner,
   Search, Sliders, X,
@@ -15,7 +15,7 @@ import Tip from '@/components/Tip.vue'
 import { api } from '@/lib/api'
 import { copyText } from '@/lib/copy'
 import {
-  go, jobs, navigation, refreshError, reporting, reportStatus, reportUrl,
+  clock, go, jobs, navigation, refreshError, reporting, reportStatus,
   statusLabel, target,
 } from '@/lib/lab'
 
@@ -28,30 +28,65 @@ const reportState = computed(() => {
   if (status.error || status.listening === false || status.dns === false || status.health === false) return { text: '上报异常' }
   return { text: '上报已开启', ready: true }
 })
-const prompt = computed(() => {
-  const url = reportUrl.value
-  return url ? '请在实验所在的容器内直连 ' + url + ' 获取接入规范，自行选择注册和上报方式。名称使用小写的“项目-任务-变体”，按真实流程列出阶段和 Step 序号，填写容器内实际进程和路径。保持已有实验运行，持续上报进度，结束后核对状态并反馈实验 ID 和结果路径。' : ''
-})
 const reference = ref('')
-const skill = ref('')
+const guides = shallowRef(null)
+const prompt = computed(() => guides.value?.prompt)
+const content = computed(() => reference.value === 'Skill' ? guides.value?.skill : prompt.value)
+const guideKey = 'labpanel:preview:instructions'
 const fetching = ref(false)
-const skillError = ref('')
-const content = computed(() => reference.value === 'Skill' ? skill.value : prompt.value)
-async function showReference(name) {
-  reference.value = name
-  if (name !== 'Skill' || fetching.value || skill.value) return
+const guideError = ref('')
+const lifetime = new AbortController()
+let syncTimer
+
+// Always fetch on entry. Only use a validator from a bundle verified in this
+// session, so editing an old local copy cannot make it the source of a prompt.
+async function syncGuides() {
+  if (fetching.value || document.hidden) return
   fetching.value = true
-  skillError.value = ''
+  guideError.value = ''
   try {
-    const text = await api('/experiments/skill')
-    if (typeof text !== 'string' || !text.trim()) throw new Error('服务端未返回接入规范')
-    skill.value = text
+    const revision = guides.value?.revision
+    const data = await api('/experiments/instructions', {
+      signal: lifetime.signal, ifNoneMatch: revision && '"' + revision + '"',
+    })
+    if (lifetime.signal.aborted) return
+    if (data) {
+      if (!data.prompt?.trim() || !data.skill?.trim() || !/^[a-f0-9]{64}$/.test(data.revision)) {
+        throw new Error('接入规范不完整')
+      }
+      guides.value = data
+    }
+    if (!guides.value) throw new Error('未收到接入规范')
+    const raw = JSON.stringify(guides.value)
+    try {
+      if (localStorage.getItem(guideKey) !== raw) localStorage.setItem(guideKey, raw)
+    } catch { /* Restricted storage still permits a session-only copy. */ }
   } catch (err) {
-    skillError.value = err.message || '无法读取 Skill'
+    if (!lifetime.signal.aborted) guideError.value = err.message
   } finally {
     fetching.value = false
   }
 }
+
+function showReference(name) {
+  reference.value = name
+  syncGuides()
+}
+function onStorage(event) {
+  if (!event.key || event.key === guideKey) syncGuides()
+}
+onMounted(() => {
+  syncGuides()
+  syncTimer = setInterval(syncGuides, 60000)
+  document.addEventListener('visibilitychange', syncGuides)
+  window.addEventListener('storage', onStorage)
+})
+onBeforeUnmount(() => {
+  lifetime.abort()
+  clearInterval(syncTimer)
+  document.removeEventListener('visibilitychange', syncGuides)
+  window.removeEventListener('storage', onStorage)
+})
 
 const filterOpen = ref(false)
 const container = ref('*')
@@ -66,6 +101,13 @@ function deviceText(job) {
   const indices = job.gpus.map(card => card.index)
   if (!indices.length) return ''
   return indices.length > 3 ? indices.length + ' 张 GPU' : 'GPU ' + indices.join(', ')
+}
+function dueTime(job) {
+  if (job.status !== 'running' || !job.eta || job.eta <= job.serverTime*1000) return ''
+  const date = new Date(job.eta)
+  const today = new Date(job.serverTime*1000)
+  const prefix = date.toDateString() === today.toDateString() ? '' : (date.getMonth()+1)+'/'+date.getDate()+' '
+  return prefix + clock(job.eta)
 }
 const term = computed(() => query.value.trim().toLowerCase())
 function choices(all, field) {
@@ -147,7 +189,8 @@ function openJob(id) {
       <div class="tools">
         <Button variant="outline" @click="showReference('Skill')"><CodeDocument />查看 Skill</Button>
         <div class="split">
-          <Button :disabled="!prompt" @click="copyText(prompt,'Prompt')"><Copy />复制 Prompt</Button>
+          <Button v-if="!prompt && guideError" @click="syncGuides">重试获取 Prompt</Button>
+          <Button v-else :disabled="!prompt" @click="copyText(prompt,'Prompt')"><Copy />复制 Prompt</Button>
           <Tip text="查看 Prompt">
             <Button size="icon" aria-label="查看 Prompt" @click="showReference('Prompt')"><Eye /></Button>
           </Tip>
@@ -204,7 +247,9 @@ function openJob(id) {
               <span class="job-title">
                 <small>#{{ j.id }}</small>
                 <Tip :text="j.name"><strong class="truncate">{{ j.name }}</strong></Tip>
-                <span>{{ label(j) }}</span>
+                <span><time v-if="dueTime(j)" class="due">
+                  {{ j.estimateSource==='stages' ? '约' : '预计' }} {{ dueTime(j) }}
+                </time>{{ label(j) }}</span>
               </span>
               <span class="job-sub">
                 <span class="truncate">{{ j.container }}</span>
@@ -237,12 +282,12 @@ function openJob(id) {
     <Dialog :open="!!reference" @update:open="!$event && (reference='')">
       <DialogContent class="sm:max-w-xl">
         <DialogTitle>{{ reference === 'Skill' ? 'SKILL.md' : '接入 Prompt' }}</DialogTitle>
-        <DialogDescription>在实验所在的容器内直连上报服务。{{ reportState.text }}。</DialogDescription>
-        <div v-if="reference === 'Skill' && fetching" role="status" class="flex items-center gap-2 muted">
+        <DialogDescription>在实验所在的容器内直连上报服务。{{ reportState.text }}。<span v-if="content && guideError">同步失败，显示上次有效版本。</span></DialogDescription>
+        <div v-if="!content && fetching" role="status" class="flex items-center gap-2 muted">
           <Spinner :size="16" class="animate-spin" />正在读取接入规范…
         </div>
-        <div v-else-if="reference === 'Skill' && skillError" role="alert" class="skill-error">
-          {{ skillError }}<Button size="sm" variant="outline" @click="showReference('Skill')">重试</Button>
+        <div v-else-if="!content && guideError" role="alert" class="skill-error">
+          {{ guideError }}<Button size="sm" variant="outline" @click="syncGuides">重试</Button>
         </div>
         <pre v-else tabindex="0" :aria-label="reference + ' 原文'" class="ref-text">{{ content || '上报地址不可用' }}</pre>
         <div class="flex flex-wrap justify-between gap-2">
@@ -298,6 +343,7 @@ function openJob(id) {
 .job-title small { color:var(--muted); font-size:12px; }
 .job-title strong { font-weight:560; font-size:14px; letter-spacing:-.025em; }
 .job-title > span { margin-left:auto; font-size:12px; color:var(--state-ink,#555e6a); flex-shrink:0; }
+.due { color:var(--muted); margin-right:8px; }
 .job.running { --state-ink:var(--accent); --fill:var(--teal); }
 .job.failed { --state-ink:var(--danger); --fill:#d9878d; }
 .job.done { --state-ink:var(--green); --fill:#60ac90; }

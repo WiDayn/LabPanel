@@ -35,6 +35,8 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		stopGuides := handlers.StartCompanionGuides(port)
+		defer stopGuides()
 		serve(listener, router)
 		return
 	}
@@ -120,83 +122,9 @@ func main() {
 		auth := api.Group("")
 		auth.Use(middleware.AuthMiddleware())
 		handlers.ExperimentRoutes(auth, gateway)
-		{
-			auth.GET("/check", handlers.GetEnvironmentCheck)
-			auth.GET("/app-config", handlers.GetAppConfig)
-			auth.GET("/host-info", handlers.GetHostInfo)
-			auth.GET("/host/metrics", handlers.GetHostMetrics)
-			auth.PUT("/app-config", handlers.UpdateAppConfig)
-			auth.GET("/config", handlers.GetConfig)
-			auth.PUT("/config", handlers.UpdateConfig)
-			auth.POST("/restart", handlers.RestartService)
-			auth.GET("/status", handlers.GetServiceStatus)
-			auth.GET("/gpu/monitor", handlers.GetGPUMonitor)
-			auth.GET("/system-settings", handlers.GetSystemSettings)
-			auth.PUT("/system-settings/title", handlers.UpdateSystemTitle)
-			auth.PUT("/system-settings/account", handlers.UpdateAdminAccount)
-			auth.POST("/system-update/check", handlers.CheckSystemUpdate)
-			auth.POST("/system-update/probe", handlers.ProbeSystemUpdate)
-			auth.POST("/system-update/apply", handlers.ApplySystemUpdate)
+		handlers.ManagementRoutes(auth, nil)
+		handlers.UpdateRoutes(auth)
 
-			// 代理管理
-			auth.GET("/proxies", handlers.GetProxyList)
-			auth.GET("/proxies/container-targets", handlers.GetFRPTargets)
-			auth.POST("/proxies/confirm-binding", handlers.ConfirmProxyBinding)
-			auth.POST("/proxies", handlers.AddProxy)
-			auth.PUT("/proxies", handlers.UpdateProxy)
-			auth.DELETE("/proxies", handlers.DeleteProxy)
-
-			// 基础配置更新
-			auth.PUT("/config/base", handlers.UpdateBaseConfig)
-
-			// LXC容器管理
-			auth.GET("/lxc/list", handlers.GetLxcList)
-			auth.GET("/lxc/storage", handlers.GetLxcStorage)
-			auth.POST("/lxc/storage/pools", handlers.CreateLxcStoragePool)
-			auth.GET("/lxc/storage/mounts/:name", handlers.GetLxcStorageMounts)
-			auth.GET("/lxc/storage/mounts/:name/templates", handlers.GetLxcMountTemplates)
-			auth.POST("/lxc/storage/mounts/:name", handlers.SaveLxcStorageMount)
-			auth.PUT("/lxc/storage/mounts/:name/:device", handlers.SaveLxcStorageMount)
-			auth.DELETE("/lxc/storage/mounts/:name/:device", handlers.DeleteLxcStorageMount)
-			auth.GET("/lxc/storage/moves", handlers.GetLxcStorageMoves)
-			auth.POST("/lxc/storage/moves", handlers.StartLxcStorageMove)
-			auth.GET("/lxc/groups", handlers.GetLxcGroups)
-			auth.POST("/lxc/groups", handlers.CreateLxcGroup)
-			auth.PUT("/lxc/groups/container", handlers.UpdateLxcContainerGroups)
-			auth.POST("/lxc/create", handlers.CreateLxcContainer)
-			auth.DELETE("/lxc/delete", handlers.DeleteLxcContainer)
-			auth.POST("/lxc/restart", handlers.RestartLxcContainer)
-			auth.POST("/lxc/start", handlers.StartLxcContainer)
-			auth.POST("/lxc/stop", handlers.StopLxcContainer)
-			auth.POST("/lxc/force-stop", handlers.ForceStopLxcContainer)
-			auth.POST("/lxc/backup", handlers.BackupLxcContainer)
-			auth.GET("/lxc/backup-status", handlers.GetLxcBackupStatus)
-			auth.GET("/lxc/restore-status", handlers.GetLxcRestoreStatus)
-			auth.GET("/lxc/backup-archives", handlers.GetLxcBackupArchives)
-			auth.DELETE("/lxc/backup-archives", handlers.DeleteLxcBackupArchive)
-			auth.GET("/lxc/metrics", handlers.GetLxcMetrics)
-			auth.GET("/lxc/config/:name", handlers.GetLxcContainerConfig)
-			auth.PUT("/lxc/config", handlers.UpdateLxcContainerConfig)
-			auth.PUT("/lxc/password", handlers.ChangePasswordLxcContainer)
-
-			// Docker管理
-			auth.GET("/docker/list", handlers.GetDockerList)
-			auth.POST("/docker/start", handlers.StartDockerContainer)
-			auth.POST("/docker/stop", handlers.StopDockerContainer)
-			auth.POST("/docker/restart", handlers.RestartDockerContainer)
-			auth.DELETE("/docker/delete", handlers.DeleteDockerContainer)
-			auth.DELETE("/docker/images", handlers.DeleteDockerImage)
-
-			// 文档管理
-			auth.GET("/documents", handlers.GetDocumentList)
-			auth.GET("/documents/:id", handlers.GetDocument)
-			auth.POST("/documents", handlers.CreateDocument)
-			auth.PUT("/documents", handlers.UpdateDocument)
-			auth.DELETE("/documents", handlers.DeleteDocument)
-
-			// 图片上传
-			auth.POST("/upload/image", handlers.UploadImage)
-		}
 	}
 
 	// SPA 路由 - 所有非 API 请求返回 index.html

@@ -3,7 +3,6 @@ package handlers
 import (
 	"LabPanel/service"
 	"context"
-	_ "embed"
 	"errors"
 	"log"
 	"net"
@@ -14,9 +13,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
-
-//go:embed labpanel/SKILL.md
-var skill []byte
 
 const reportingHost = "kanban.lab-panel.lxd"
 
@@ -175,9 +171,7 @@ func (g *Gateway) routes() http.Handler {
 		}
 	})
 	r.GET("/health", func(c *gin.Context) { c.JSON(200, gin.H{"service": "labpanel", "api": "v1"}) })
-	serveSkill := func(c *gin.Context) { c.Data(200, "text/markdown; charset=utf-8", skill) }
-	r.GET("/", serveSkill)
-	r.GET("/SKILL.md", serveSkill)
+	publicGuides(&r.RouterGroup, "http://"+reportingHost)
 	api := r.Group("/api/v1")
 	api.Use(func(c *gin.Context) {
 		local, _ := c.Request.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)

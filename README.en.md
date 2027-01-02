@@ -1,10 +1,10 @@
 # LabPanel v2 Preview
 
-The `preview` branch provides host, GPU and experiment monitoring, LXC status and start/stop, and system settings. [The main release](https://github.com/WiDayn/LabPanel/tree/main) provides FRP, storage, backup, Docker and document management.
+The `preview` branch provides host, GPU, container and experiment monitoring, LXC and Docker management, storage and backup, FRP port forwarding, Markdown documents and system settings.
 
 For a parallel installation, build a separate `preview` checkout with Node.js 22.12+, pnpm, Go 1.22+ and `./build.sh`. Set `PORT=18081`, `LABPANEL_UPSTREAM=http://127.0.0.1:8080` and `APP_SERVICE=lab-panel-preview` in the service environment. Use this checkout as its working directory. Add `APP_SYSTEMD_SCOPE=user` for user units. Supply the same values in the separate checkout's `.env` for `update.sh`.
 
-The companion listens on loopback and shares authentication, monitoring and reporting with the host service. Account, title, note, reporting and container actions affect the same host. Updates target the preview service. The following quick start and full feature list describe the main release.
+The companion admin UI listens on loopback and shares authentication, monitoring and reporting with the host service. Management actions affect the same host. Updates target the preview service. Containers report to `http://kanban.lab-panel.lxd`. In companion mode, the same bridge hostname serves a read-only `/instructions.json` on the preview `PORT`. The standalone gateway serves it on port 80. Copy Prompt selects the correct address automatically. The following quick start describes the main release.
 
 **A lightweight control panel for lab GPU servers and self-hosted Linux machines.**
 

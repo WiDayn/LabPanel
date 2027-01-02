@@ -36,6 +36,7 @@ type Experiment struct {
 	GPUs            []ExperimentGPU     `json:"gpus,omitempty"`
 	EstimatedFinish int64               `json:"estimatedFinishAt,omitempty"`
 	EstimatedStage  int64               `json:"estimatedStageAt,omitempty"`
+	EstimateSource  string              `json:"estimateSource,omitempty"`
 	ServerTime      int64               `json:"serverTime,omitempty"`
 	Progress
 }
@@ -150,7 +151,7 @@ func (r *experimentRecord) advance(next Progress, now int64) {
 	}
 	r.Progress = next
 	r.Updated = now
-	r.EstimatedFinish, r.EstimatedStage = 0, 0
+	r.EstimatedFinish, r.EstimatedStage, r.EstimateSource = 0, 0, ""
 	if r.State != "运行中" {
 		return
 	}
@@ -385,7 +386,7 @@ func listExperiments(activeOnly bool, owner string, id int64) ([]Experiment, err
 				}
 				r.State = "已退出"
 			} else {
-				if time.Now().Unix()-r.Updated > 90 {
+				if time.Now().Unix()-r.Updated > reportTimeout {
 					r.State = "上报中断"
 				}
 				if !activeOnly {

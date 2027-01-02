@@ -1,17 +1,21 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaScrollbar, ScrollAreaThumb } from 'reka-ui'
-import { Search, ExperimentBoard, ServerRack, Gpu, Layers, Settings, Command } from '@/icons'
-import { appTitle, username, containers, gpus, go, page, running, target, hostStatus, versionInfo, refreshError } from '@/lib/lab'
+import { Search, ExperimentBoard, ServerRack, Gpu, Layers, Settings, Command, HardDrive, Box, FileText, Network } from '@/icons'
+import { appTitle, username, containers, gpus, go, page, pages, running, target, hostStatus, versionInfo, refreshError } from '@/lib/lab'
 import Tip from './Tip.vue'
 
 const emit = defineEmits(['search', 'close'])
 const nav = computed(() => [
-  {key:'experiments', title:'实验看板', icon:ExperimentBoard, count:refreshError.value.includes('实验')?'—':running.value.length},
-  {key:'overview', title:'整机概览', icon:ServerRack},
-  {key:'gpu', title:'显卡监控', icon:Gpu, count:refreshError.value.includes('显卡')?'—':gpus.value.length},
-  {key:'containers', title:'LXC 容器', icon:Layers, count:refreshError.value.split('、').includes('容器')?'—':containers.value.length},
-  {key:'settings', title:'系统设置', icon:Settings}
+  {key:'experiments', icon:ExperimentBoard, count:refreshError.value.includes('实验')?'—':running.value.length},
+  {key:'overview', icon:ServerRack},
+  {key:'gpu', icon:Gpu, count:refreshError.value.includes('显卡')?'—':gpus.value.length},
+  {key:'containers', icon:Layers, count:refreshError.value.split('、').includes('容器')?'—':containers.value.length},
+  {key:'storage', icon:HardDrive},
+  {key:'docker', icon:Box},
+  {key:'frp', icon:Network},
+  {key:'documents', icon:FileText},
+  {key:'settings', icon:Settings}
 ])
 function sum(field) {
   const values = gpus.value.map(g=>g[field])
@@ -47,7 +51,7 @@ function open(view, id) {
     <nav aria-label="主导航">
       <button v-for="item in nav" :key="item.key" class="nav-entry" :aria-current="page === item.key ? 'page' : undefined" @click="open(item.key)">
         <component :is="item.icon" :size="17" />
-        {{ item.title }}
+        {{ pages[item.key] }}
         <span v-if="item.count !== undefined">{{ item.count }}</span>
       </button>
     </nav>
@@ -98,6 +102,7 @@ function open(view, id) {
 .finder:hover, .node:hover { border-color:#c9cdd1; }
 kbd { display:flex; align-items:center; margin-left:auto; gap:2px; background:#f6f6f7; border-radius:5px; font:500 11px 'Geist Variable', sans-serif; padding:2px 5px; }
 nav { display:grid; gap:3px; }
+.nav-entry:nth-child(4), .nav-entry:nth-child(8) { margin-top:5px; }
 .nav-entry { color:#434852; height:38px; border-radius:var(--control-radius); font-size:13.5px; font-weight:470; }
 .nav-entry span { margin-left:auto; font-size:12px; color:var(--muted); }
 .nav-entry:hover, .gpu-entry:hover, .account:hover, .gpu-entry.active { background:#eceef1; }
@@ -129,12 +134,17 @@ nav { display:grid; gap:3px; }
 .account small { display:block; font-size:11px; color:var(--muted); font-weight:420; }
 .account svg { margin-left:auto; color:var(--muted); }
 .avatar { display:grid; place-items:center; flex-shrink:0; width:32px; height:32px; background:#e2e9ec; border-radius:100%; color:#36535f; font-size:12px; }
-@media(max-height:829px) {
+@media(max-height:960px) {
   .sidebar { gap:12px; padding-top:18px; padding-bottom:9px; }
   .load { margin-top:0; }
-  .nav-entry { height:35px; }
+  .nav-entry { height:34px; }
   .node { padding:10px 12px; }
   .node-vram { margin:7px 0; }
 }
-@media(max-height:748px) { .node { display:none; } .sidebar { gap:10px; } }
+@media(max-height:788px) { .node { display:none; } .sidebar { gap:10px; } }
+@media(max-height:715px) {
+  nav { gap:1px; }
+  .nav-entry { height:31px; }
+  .sidebar { padding-top:10px; }
+}
 </style>

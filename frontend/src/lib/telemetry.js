@@ -21,6 +21,23 @@ const nonnegative = value => Number.isFinite(value) && value >= 0 ? value : null
 export const percent = value => value <= 100 ? nonnegative(value) : null
 export const validLimit = value => Number.isFinite(value) && value > 0
 
+const byteUnits = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
+export function byteScale(value) {
+  const index = validLimit(value) ? Math.max(0, Math.min(byteUnits.length - 1, Math.floor(Math.log2(value) / 10))) : 0
+  return { divisor: 1024 ** index, unit: byteUnits[index] }
+}
+
+export function formatBytes(value, rate = false) {
+  if (nonnegative(value) === null) return '—'
+  const { divisor, unit } = byteScale(value)
+  return Number((value / divisor).toFixed(2)) + ' ' + unit + (rate ? '/s' : '')
+}
+
+export function formatFrequency(mhz) {
+  if (!validLimit(mhz)) return '—'
+  return mhz >= 1000 ? (mhz / 1000).toFixed(2) + ' GHz' : Math.round(mhz) + ' MHz'
+}
+
 export function formatMemory(value) {
   if (nonnegative(value) === null) return '—'
   return value < 1 ? Math.round(value * 1024) + ' MiB' : value.toFixed(1) + ' GiB'
@@ -52,9 +69,40 @@ function samples(points, read) {
   const byTime = new Map()
   for (const point of points || []) {
     const time = Date.parse(point.timestamp)
-    if (Number.isFinite(time)) byTime.set(time, { time, ...read(point) })
+    if (time > 0) byTime.set(time, { time, ...read(point) })
   }
   return [...byTime.values()].sort((a, b) => a.time - b.time)
+}
+
+// Host history is change-based. A port reset or a disconnected interval is a gap,
+// even when the physical-interface total still has a reading.
+export function hostReadings(point = {}) {
+  const ports = new Map()
+  for (const port of point.networkPorts ?? []) {
+    if (port.linkUp) ports.set(port.name, { rx: nonnegative(port.rxBps), tx: nonnegative(port.txBps) })
+  }
+  return {
+    cpu: percent(point.cpuPercent),
+    frequency: validLimit(point.cpuMhz) ? point.cpuMhz : null,
+    temp: validLimit(point.temperatureC) ? point.temperatureC : null,
+    memory: nonnegative(point.memoryUsedBytes),
+    rx: point.networkPorts === null ? null : nonnegative(point.networkRxBps),
+    tx: point.networkPorts === null ? null : nonnegative(point.networkTxBps),
+    ports,
+  }
+}
+
+export function makeHostHistory(status, rangeKey) {
+  const range = ranges.find(item => item.value === rangeKey) ?? ranges[0]
+  const pending = Boolean(status.range && status.range !== range.value)
+  const history = pending ? [] : samples(status.points, hostReadings)
+  const span = range.hours * 3600000
+  const end = history.at(-1)?.time ?? 0
+  // The collector stamps the carry-in and the closing point in separate calls.
+  const points = history.filter(point => point.time >= end - span - 1000)
+  const start = Math.min(points[0]?.time ?? end, end - span)
+  const times = points.map(point => point.time)
+  return { times, points, start, end, span: end - start, maxGap: Infinity, pending }
 }
 
 function readMemory(point) {
@@ -62,11 +110,20 @@ function readMemory(point) {
   return mib === null ? null : mib / 1024
 }
 
+// Owner order changes when another container starts or exits.
+function ownerColor(type, name) {
+  if (type === 'total') return '#303842'
+  if (type === 'host') return '#8493a9'
+  let hash = 0
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  return cardColor(hash)
+}
+
 export function ownerSeries(gpu) {
-  return gpu.memorySeries.map(({ ownerType, containerName, label, points }, index) => ({
+  return (gpu.memorySeries ?? []).map(({ ownerType, containerName, label, points }) => ({
     id: ownerType + ':' + (containerName || label),
     name: ownerType === 'total' ? '进程合计' : (label || containerName || '—'),
-    color: ownerType === 'total' ? '#303842' : cardColor(index),
+    color: ownerColor(ownerType, containerName || label || ''),
     aggregate: ownerType === 'total',
     points: samples(points, point => ({ memory: readMemory(point) })),
   })).filter(row => row.points.some(point => Number.isFinite(point.memory)))
@@ -86,12 +143,14 @@ export function makeHistory(devices, status, range) {
   }))
   const span = range.hours * 3600000
   const stamp = Date.parse(status.updatedAt)
-  const end = Math.max(Number.isFinite(stamp) ? stamp : -Infinity, ...cards.map(c => c.points.at(-1)?.time ?? -Infinity))
+  const end = Math.max(stamp > 0 ? stamp : -Infinity, ...cards.map(c => c.points.at(-1)?.time ?? -Infinity))
   // The Go collector buckets device history to 240 intervals, then appends the current sample.
   // Owner history is change-based, so the gap rule only applies to device telemetry.
   const interval = status.intervalSeconds * 1000
   const bucket = validLimit(interval) ? Math.ceil(span / (240 * interval)) * interval : null
-  return { cards, pending, span, start: end - span, end, maxGap: bucket ? 2 * bucket : Infinity }
+  // SQLite timestamps a bucket at its left edge, which can precede the window.
+  const start = bucket ? Math.floor((end - span) / bucket) * bucket : end - span
+  return { cards, pending, span: Number.isFinite(end) ? end - start : span, start, end, maxGap: bucket ? 2 * bucket : Infinity }
 }
 
 // Only sum samples from the same instant. A partial total would understate consumption.

@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"LabPanel/service"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,19 +34,26 @@ func CompanionRouter(origin string) (*gin.Engine, error) {
 
 	transport := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
-		ResponseHeaderTimeout: 90 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Minute,
 		IdleConnTimeout:       60 * time.Second,
 		MaxIdleConnsPerHost:   12,
 	}
+	var board service.BoardEstimator
 	proxy := &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(req *httputil.ProxyRequest) {
 			req.SetURL(upstream)
 			req.Out.Header.Del("Cookie")
+			if req.Out.URL.Path == "/api/experiments" {
+				req.Out.Header.Set("Accept-Encoding", "identity")
+			}
 		},
 		ModifyResponse: func(response *http.Response) error {
 			response.Header.Del("Access-Control-Allow-Origin")
 			response.Header.Del("Access-Control-Allow-Credentials")
+			if response.Request.URL.Path == "/api/experiments" && response.StatusCode == http.StatusOK {
+				return estimateBoardResponse(response, &board)
+			}
 			return nil
 		},
 	}
@@ -57,32 +66,42 @@ func CompanionRouter(origin string) (*gin.Engine, error) {
 		c.Header("Referrer-Policy", "no-referrer")
 		c.Header("Cache-Control", "no-store")
 		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+			limit := int64(64 << 10)
+			switch c.FullPath() {
+			case "/api/upload/image":
+				limit = 17 << 20 // 16 MiB image plus multipart headers
+			case "/api/documents", "/api/lxc/config", "/api/config":
+				limit = 16 << 20
+			}
+			if c.Request.ContentLength > limit {
+				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "提交内容过大"})
+				return
+			}
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 		}
 	})
 	router.Static("/assets", "./frontend/dist/assets")
 	router.GET("/", func(c *gin.Context) { c.File("./frontend/dist/index.html") })
 	router.HEAD("/", func(c *gin.Context) { c.File("./frontend/dist/index.html") })
+	for _, path := range []string{"/login", "/dashboard", "/port-forwards", "/overview", "/gpu-monitor", "/lxc", "/lxc-monitor", "/docker", "/document", "/settings", "/experiments"} {
+		router.GET(path, func(c *gin.Context) { c.File("./frontend/dist/index.html") })
+	}
 	api := router.Group("/api")
 	api.GET("/version", GetAppVersion)
 	api.POST("/login", forward)
-	for _, path := range []string{
-		"/public-config", "/system-settings", "/host/metrics", "/gpu/monitor",
-		"/experiments", "/experiments/reporting", "/experiments/skill",
-		"/lxc/metrics", "/lxc/list",
-	} {
-		api.GET(path, forward)
-	}
+	api.GET("/public-config", forward)
+	api.GET("/uploads/:filename", forward)
+	api.HEAD("/uploads/:filename", forward)
+	ManagementRoutes(api, forward)
+	api.GET("/experiments", forward)
+	api.GET("/experiments/active", forward)
+	api.GET("/experiments/reporting", forward)
 	api.PUT("/experiments/:id/note", forward)
 	api.PUT("/experiments/reporting", forward)
-	api.PUT("/system-settings/title", forward)
-	api.PUT("/system-settings/account", forward)
-	api.POST("/lxc/start", forward)
-	api.POST("/lxc/stop", forward)
 
-	// Update operations must target this checkout. Verify each request with
+	// Updates and reporting guides must target this checkout. Verify each request with
 	// the host before dispatch, without copying its JWT secret or password hash.
-	updates := api.Group("/system-update", func(c *gin.Context) {
+	local := api.Group("", func(c *gin.Context) {
 		auth := c.GetHeader("Authorization")
 		if !strings.HasPrefix(auth, "Bearer ") {
 			c.AbortWithStatus(http.StatusUnauthorized)
@@ -118,8 +137,26 @@ func CompanionRouter(origin string) (*gin.Engine, error) {
 			return
 		}
 	})
-	updates.POST("/probe", ProbeSystemUpdate)
-	updates.POST("/check", CheckSystemUpdate)
-	updates.POST("/apply", ApplySystemUpdate)
+	UpdateRoutes(local)
+	guideRoutes(local, companionGuideOrigin(os.Getenv("PORT")))
 	return router, nil
+}
+
+// The shared 1.3 host supplies raw counters and the original stage baseline.
+// Keep the smoothed rates here so all browser sessions see the same estimate.
+func estimateBoardResponse(response *http.Response, board *service.BoardEstimator) error {
+	defer response.Body.Close()
+	var runs []service.Experiment
+	if err := json.NewDecoder(response.Body).Decode(&runs); err != nil {
+		return err
+	}
+	board.Apply(runs)
+	body, err := json.Marshal(runs)
+	if err != nil {
+		return err
+	}
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	response.ContentLength = int64(len(body))
+	response.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	return nil
 }

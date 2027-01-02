@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,7 +18,7 @@ func TestReportingEndpoint(t *testing.T) {
 		if path == "/health" {
 			continue
 		}
-		if !bytes.Equal(response.Body.Bytes(), skill) || !strings.Contains(response.Body.String(), "http://"+reportingHost+"/health") || strings.Contains(response.Body.String(), ":27707") {
+		if response.Body.String() != guides("http://"+reportingHost).Skill || !strings.Contains(response.Body.String(), "http://"+reportingHost+"/health") || strings.Contains(response.Body.String(), ":27707") {
 			t.Errorf("%s missing direct access to Skill", path)
 		}
 	}

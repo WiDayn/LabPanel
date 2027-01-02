@@ -344,10 +344,11 @@ func collectGPUStatus(ctx context.Context, now time.Time) (models.GPUMonitorResp
 	}
 
 	response := models.GPUMonitorResponse{
-		Available: true,
-		Message:   "nvidia-smi 已就绪",
-		UpdatedAt: now,
-		GPUs:      gpus,
+		Available:          true,
+		ProcessQueryFailed: processErr != nil,
+		Message:            "nvidia-smi 已就绪",
+		UpdatedAt:          now,
+		GPUs:               gpus,
 	}
 	if report, err := nvidiaQuery(ctx, "-q", "-x"); err == nil {
 		_ = applyNvidiaXML(&response, report)

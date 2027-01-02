@@ -82,6 +82,7 @@ type GPUOwnerMemorySeries struct {
 
 type GPUMonitorResponse struct {
 	Available            bool         `json:"available"`
+	ProcessQueryFailed   bool         `json:"processQueryFailed,omitempty"`
 	Message              string       `json:"message"`
 	UpdatedAt            time.Time    `json:"updatedAt"`
 	Range                string       `json:"range"`

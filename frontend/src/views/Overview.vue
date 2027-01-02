@@ -1,20 +1,46 @@
 <script setup>
-import { computed, nextTick, ref, useId, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
-  ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Box, ChevronLeft, ChevronRight, Cpu, Download,
-  Flask, Gpu, ListFilter, MemoryStick, VideoMemory, Search, X,
+  ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Box, Check, ChevronDown, ChevronLeft, ChevronRight, Cpu, Download,
+  Flask, Gpu, ListFilter, MemoryStick, Refresh, VideoMemory, Search, Sliders, X,
 } from '@/icons'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import HostDetails from '@/components/monitor/HostDetails.vue'
+import ProcessSort from '@/components/monitor/ProcessSort.vue'
+import { useProcessTable, verifiedProcesses } from '@/components/monitor/useProcessTable'
+import { makeHostHistory, trace } from '@/lib/telemetry'
 import HostTrend from '@/components/HostTrend.vue'
 import Choice from '@/components/Choice.vue'
 import Tip from '@/components/Tip.vue'
 import {
-  clock, duration, go, gpuProcesses, gpus, gpuStatus, hostStatus, jobs, loading, navigation,
-  now, refreshError, running as runningJobs, target, toast,
+  clock, duration, go, gpuProcesses, gpus, gpuStatus, hostRange, hostStatus, jobs, linkedRun, loading, navigation,
+  now, refresh, refreshError, running as runningJobs, target, toast,
 } from '@/lib/lab'
 
 const gib = 1024 ** 3
-const memoryLineId = useId()
+const hostHistory = computed(() => makeHostHistory(hostStatus.value, hostRange.value))
+const memoryPath = computed(() => {
+  const { times, points } = hostHistory.value
+  const values = points.map(point => point.memory)
+  return trace(times, values, Math.max(1, ...values), hostHistory.value).path
+})
+const showSummary = ref(true)
+const showCharts = ref(true)
+const refreshing = ref(false)
+async function reload() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await refresh(false)
+  } catch (error) {
+    toast(error.message || '监控数据刷新失败', true)
+  } finally {
+    refreshing.value = false
+  }
+}
+
 const formatNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
 const isKnown = Number.isFinite
 const percentText = value => isKnown(value) ? `${formatNumber.format(value)}%` : '—'
@@ -24,6 +50,7 @@ const rankedGpus = computed(() => [...gpus.value].sort((a, b) =>
 ))
 const gpuMessage = computed(() => {
   if (refreshError.value.includes('显卡')) return '显卡数据读取失败'
+  if (gpuStatus.value.processQueryFailed) return '显卡进程采集失败'
   if (gpuStatus.value.available === false) return gpuStatus.value.message || 'GPU 监控不可用'
   return ''
 })
@@ -68,6 +95,7 @@ const metrics = computed(() => {
       label: 'GPU 平均负载', icon: Gpu,
       percent: loads.length ? loads.reduce((sum, value) => sum + value, 0) / loads.length : null,
       detail: !gpuCount ? (gpuMessage.value ? '监控不可用' : loading.value ? '读取中…' : '暂无 GPU')
+        : gpuStatus.value.processQueryFailed ? '进程采集失败'
         : loads.length !== gpuCount ? `${loads.length} / ${gpuCount} 张有读数`
         : `${active.size} / ${gpuCount} 张有进程`,
       bars: loads,
@@ -110,13 +138,13 @@ const hostProcesses = computed(() => {
 })
 
 const processPanel = ref(null)
-const linkedJob = computed(() => jobs.value.find(job => job.id === target.value))
-const search = ref('')
+const runId = computed(() => target.value || linkedRun.value)
+const linkedJob = computed(() => jobs.value.find(job => job.id === runId.value))
 const searchField = ref(null)
 const selectedGpu = ref('all')
 const gpuOptions = computed(() => [
-  { label:'全部 GPU', value:'all' },
-  ...gpus.value.map(gpu => ({ label:'GPU ' + gpu.index, value:gpu.index })),
+  { label: '全部 GPU', value: 'all' },
+  ...gpus.value.map(gpu => ({ label: 'GPU ' + gpu.index, value: gpu.index })),
 ])
 watch(gpuOptions, options => {
   if (!options.some(option => option.value === selectedGpu.value)) selectedGpu.value = 'all'
@@ -125,52 +153,80 @@ watch(gpuOptions, options => {
 const mode = ref('')
 const showHost = computed(() => {
   if (mode.value) return mode.value === 'host'
-  if (target.value) return !gpuProcesses.value.some(row => row.job?.id === target.value)
+  if (linkedRun.value) return true
+  if (runId.value) return !gpuProcesses.value.some(row => row.job?.id === runId.value)
   return gpuStatus.value.available === false || (!gpus.value.length && !!gpuMessage.value)
 })
-const processes = computed(() => showHost.value ? hostProcesses.value : gpuProcesses.value)
-const sorting = ref('')
-const sortKey = computed(() => sorting.value || (showHost.value ? 'cpu' : 'gpu'))
-const reversed = ref(false)
-const descending = computed(() => sorting.value ? reversed.value : showHost.value)
-const sortable = computed(() => showHost.value ? [
-  { key: 'cpu', label: 'CPU' },
-  { key: 'memory', label: '内存占用' },
-] : [
-  { key: 'gpu', label: 'GPU' },
-  { key: 'memory', label: '显存占用' },
-  { key: 'duration', label: '实验时长' },
+const processes = computed(() => verifiedProcesses(showHost.value ? hostProcesses.value : gpuProcesses.value))
+const scoped = computed(() => processes.value.filter(row => {
+  if (runId.value && row.job?.id !== runId.value) return false
+  return showHost.value || selectedGpu.value === 'all' || row.gpu === selectedGpu.value
+}))
+const columns = computed(() => ({
+  job: '实验名称', owner: '归属', group: '分组', name: '进程名', user: '用户',
+  pid: '容器 PID', hostPid: '母机 PID',
+  ...(showHost.value ? { cpu: 'CPU', memory: '内存占用' } : { gpu: 'GPU', memory: '显存占用', duration: '实验时长' }),
+}))
+const headings = computed(() => [
+  ['job'], ['owner', 'group'], ['name', 'user'], ['pid', 'hostPid'],
+  ...(showHost.value ? [['cpu'], ['memory']] : [['gpu'], ['memory'], ['duration']]),
 ])
-
-const pageSize = 20
+const { query: search, sortKey, descending, sortBy, rows: visibleProcesses } = useProcessTable(scoped, 'gpu', false)
 const pageNumber = ref(1)
-watch([search, selectedGpu, showHost, target, sortKey, descending], () => { pageNumber.value = 1 })
-watch(showHost, () => {
-  sorting.value = ''
-  selectedGpu.value = 'all'
+const showAll = ref(false)
+const expanded = ref(true)
+const processPages = computed(() => {
+  const size = showHost.value ? 40 : 20
+  const rows = visibleProcesses.value
+  const pages = [rows.slice(0, size)]
+  // In the default host view, show live workers even below the top 40 CPU users.
+  const includeWorkers = showHost.value && !runId.value && !search.value.trim() && sortKey.value === 'cpu' && descending.value
+  for (const row of rows.slice(size)) {
+    if (includeWorkers && row.job) {
+      pages[0].push(row)
+      continue
+    }
+    if (pages.at(-1).length >= size) pages.push([])
+    pages.at(-1).push(row)
+  }
+  return pages
 })
-watch([target, navigation], async ([id]) => {
+const pageCount = computed(() => processPages.value.length)
+const rows = computed(() => showAll.value ? visibleProcesses.value : processPages.value[pageNumber.value - 1])
+const processCount = computed(() => {
+  const total = processes.value.length
+  const matched = visibleProcesses.value.length
+  const shown = expanded.value && matched === total ? rows.value.length : matched
+  return shown === total ? String(total) : shown + ' / ' + total
+})
+
+watch([search, selectedGpu, showHost, runId, sortKey, descending, showAll], () => { pageNumber.value = 1 })
+watch(pageCount, count => { pageNumber.value = Math.min(pageNumber.value, count) })
+watch(showHost, host => {
+  sortKey.value = host ? 'cpu' : 'gpu'
+  descending.value = host
+  selectedGpu.value = 'all'
+  showAll.value = false
+}, { immediate: true })
+watch([runId, navigation], async ([id]) => {
   search.value = ''
   mode.value = ''
   selectedGpu.value = 'all'
+  pageNumber.value = 1
   if (!id) return
+  expanded.value = true
   await nextTick()
   processPanel.value?.focus({ preventScroll: true })
-  processPanel.value?.scrollIntoView({ block: 'nearest' })
+  processPanel.value?.scrollIntoView({ block: 'start', container: 'nearest' })
 }, { immediate: true })
-
-function sortBy(key) {
-  reversed.value = sortKey.value === key ? !descending.value : key !== 'gpu'
-  sorting.value = key
-}
 
 function clearSearch() {
   search.value = ''
-  searchField.value?.focus()
+  searchField.value?.querySelector('input')?.focus()
 }
 
 function clearFilters() {
-  if (target.value) {
+  if (runId.value) {
     go('overview')
     processPanel.value?.focus({ preventScroll: true })
   } else {
@@ -179,41 +235,25 @@ function clearFilters() {
   }
 }
 
-function sortValue(row) {
-  if (sortKey.value === 'duration') return row.job?.startedAt > 0 ? -row.job.startedAt : null
-  return row[sortKey.value]
-}
-
-const visibleProcesses = computed(() => {
-  const query = search.value.trim().toLowerCase()
-  const result = processes.value.filter(row => {
-    if (target.value && row.job?.id !== target.value) return false
-    if (!showHost.value && selectedGpu.value !== 'all' && row.gpu !== selectedGpu.value) return false
-    if (!query) return true
-    const fields = [row.job?.name, row.owner, row.user, row.group, row.name, row.pid, row.hostPid]
-    if (row.gpu != null) fields.push(`GPU ${row.gpu}`)
-    return fields.some(value => value != null && String(value).toLowerCase().includes(query))
-  })
-  return result.sort((a, b) => {
-    const left = sortValue(a)
-    const right = sortValue(b)
-    if (isKnown(left) !== isKnown(right)) return isKnown(left) ? -1 : 1
-    const delta = isKnown(left) ? left - right : 0
-    return (descending.value ? -delta : delta) || a.hostPid - b.hostPid
-  })
-})
-const pageCount = computed(() => Math.max(1, Math.ceil(visibleProcesses.value.length / pageSize)))
-watch(pageCount, count => { pageNumber.value = Math.min(pageNumber.value, count) })
-const rows = computed(() => visibleProcesses.value.slice((pageNumber.value - 1) * pageSize, pageNumber.value * pageSize))
 function changePage(offset) {
   pageNumber.value += offset
-  processPanel.value?.scrollIntoView({ block: 'start' })
+  processPanel.value?.scrollIntoView({ block: 'start', container: 'nearest' })
+}
+
+function toggleFullList() {
+  showAll.value = !showAll.value
+  if (showAll.value) reload()
 }
 
 function elapsed(job) {
   if (!(job?.startedAt > 0)) return ''
   const end = job.endedAt ?? (job.serverTime > 0 ? job.serverTime * 1000 : now.value)
   return end >= job.startedAt ? duration(end - job.startedAt) : ''
+}
+
+function openGpuProcess(row) {
+  const query = row.job ? 'run=' + row.job.id : 'pid=' + row.hostPid
+  go('gpu', row.gpu + '?' + query)
 }
 
 function csvCell(value) {
@@ -249,14 +289,33 @@ function exportProcesses() {
     <header class="page-head">
       <h1>整机概览</h1>
       <span v-if="updates.length" class="updated">
-        <i aria-hidden="true"></i>
+        <i v-if="!refreshError.includes('主机') && !refreshError.includes('显卡')" aria-hidden="true"></i>
         <span v-for="item in updates" :key="item.label">
           {{ item.label }} <time :datetime="new Date(item.time).toISOString()">{{ clock(item.time, true) }}</time>
         </span>
       </span>
+      <div class="actions">
+        <HostDetails />
+        <Button type="button" size="sm" variant="outline" :disabled="refreshing" :aria-busy="refreshing" @click="reload">
+          <Refresh :class="{ 'animate-spin': refreshing }" aria-hidden="true" />刷新
+        </Button>
+        <Popover>
+          <PopoverTrigger as-child>
+            <Button type="button" size="icon-sm" variant="outline" aria-label="显示区域"><Sliders /></Button>
+          </PopoverTrigger>
+          <PopoverContent class="w-40 p-1" align="end" aria-label="显示区域">
+            <button type="button" class="menu-option" :aria-pressed="showSummary" @click="showSummary = !showSummary">
+              资源概览 <Check v-if="showSummary" class="end" aria-hidden="true" />
+            </button>
+            <button type="button" class="menu-option" :aria-pressed="showCharts" @click="showCharts = !showCharts">
+              趋势与排行 <Check v-if="showCharts" class="end" aria-hidden="true" />
+            </button>
+          </PopoverContent>
+        </Popover>
+      </div>
     </header>
 
-    <section class="panel metrics" aria-label="整机资源">
+    <section v-show="showSummary" class="panel metrics" aria-label="整机资源">
       <div v-for="metric in metrics" :key="metric.label" class="metric">
         <h2><component :is="metric.icon" :size="16" aria-hidden="true" />{{ metric.label }}</h2>
         <div class="metric-body">
@@ -274,8 +333,8 @@ function exportProcesses() {
               :style="{ height: barSize(value) }"
             ></i>
           </div>
-          <svg v-else-if="metric.line" class="microline" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            <use :href="'#' + memoryLineId" />
+          <svg v-else-if="metric.line && memoryPath" class="microline" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
+            <path :d="memoryPath" fill="none" stroke="currentColor" vector-effect="non-scaling-stroke" />
           </svg>
           <div v-else-if="isKnown(metric.percent)" class="meter" aria-hidden="true">
             <i :style="{ width: barSize(metric.percent) }"></i>
@@ -284,8 +343,8 @@ function exportProcesses() {
       </div>
     </section>
 
-    <div class="analytics">
-      <HostTrend :line-id="memoryLineId" />
+    <div v-show="showCharts" class="analytics">
+      <HostTrend :history="hostHistory" />
       <section class="panel ranking" aria-labelledby="gpu-heading">
         <div class="section-heading">
           <h2 id="gpu-heading">GPU 利用率排行</h2>
@@ -323,22 +382,20 @@ function exportProcesses() {
               主机进程
             </Button>
           </div>
-          <span class="count" aria-live="polite">{{ visibleProcesses.length }}<template v-if="visibleProcesses.length !== processes.length"> / {{ processes.length }}</template></span>
-          <Tip v-if="target" :text="linkedJob?.name">
+          <span class="count" aria-live="polite">{{ processCount }}</span>
+          <Tip v-if="runId" :text="linkedJob?.name">
             <Button type="button" size="sm" variant="ghost" class="job-filter"
-              :aria-label="`清除实验筛选 #${target}，显示全部进程`" @click="clearFilters">
-              <span class="truncate">#{{ target }} {{ linkedJob?.name }}</span>
+              :aria-label="`清除实验筛选 #${runId}，显示全部进程`" @click="clearFilters">
+              <span class="truncate">#{{ runId }} {{ linkedJob?.name }}</span>
               <X :size="14" aria-hidden="true" />
             </Button>
           </Tip>
         </div>
-        <div class="filters">
-          <div class="field search">
+        <div v-if="expanded" class="filters">
+          <div ref="searchField" class="field search">
             <Search :size="15" aria-hidden="true" />
-            <input
-              ref="searchField" v-model="search" type="search"
-              placeholder="搜索实验、容器或 PID" aria-label="搜索实验、容器、进程名、用户、分组或 PID"
-            />
+            <Input v-model="search" type="search" placeholder="搜索实验、容器或 PID"
+              aria-label="搜索实验、容器、进程名、用户、分组或 PID" @keydown.esc.stop.prevent="clearSearch" />
             <button v-if="search" type="button" aria-label="清空搜索" @click="clearSearch">
               <X :size="14" aria-hidden="true" />
             </button>
@@ -346,99 +403,105 @@ function exportProcesses() {
           <Choice v-if="!showHost" v-model="selectedGpu" class="gpu-filter" label="按 GPU 筛选" :options="gpuOptions" small>
             <ListFilter :size="15" aria-hidden="true" />
           </Choice>
+          <ProcessSort v-if="visibleProcesses.length" :columns="columns" :sort-key="sortKey" :descending="descending" @sort="sortBy" />
           <Button size="sm" variant="outline" :disabled="!visibleProcesses.length" @click="exportProcesses">
             <Download :size="14" aria-hidden="true" />导出 CSV
           </Button>
+          <Button v-if="pageCount > 1" type="button" size="sm" variant="ghost" @click="toggleFullList">
+            {{ showAll ? '分页显示' : '显示全部进程' }}
+          </Button>
         </div>
-      </div>
-
-      <table aria-labelledby="process-heading" :class="{ 'host-table': showHost }">
-        <thead>
-          <tr>
-            <th scope="col">实验名称</th>
-            <th scope="col">归属</th>
-            <th scope="col">进程名</th>
-            <th scope="col">容器 PID / 母机 PID</th>
-            <th v-if="showHost" scope="col">用户</th>
-            <th
-              v-for="column in sortable" :key="column.key" scope="col"
-              :aria-sort="sortKey === column.key ? (descending ? 'descending' : 'ascending') : undefined"
-            >
-              <button type="button" class="sort" @click="sortBy(column.key)">
-                {{ column.label }}
-                <component
-                  :is="sortKey === column.key ? (descending ? ArrowDown : ArrowUp) : ArrowUpDown"
-                  :size="13" aria-hidden="true"
-                />
-              </button>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in rows" :key="`${row.gpu ?? 'host'}-${row.hostPid}`">
-            <td class="job">
-              <Tip v-if="row.job" :text="row.job.name">
-                <button type="button" class="entry" @click="go('experiments', row.job.id)">
-                  <Flask :size="15" aria-hidden="true" />
-                  <span class="truncate">{{ row.job.name || '#' + row.job.id }}</span>
-                </button>
-              </Tip>
-              <span v-else class="muted">未关联实验</span>
-            </td>
-            <td class="container-name">
-              <Tip v-if="row.container" :text="[row.container, row.group].filter(Boolean).join(' · ')">
-                <button type="button" class="entry" @click="go('containers', row.container)">
-                  <Box :size="15" aria-hidden="true" />
-                  <span class="truncate">{{ row.container }}</span>
-                </button>
-              </Tip>
-              <span v-else>{{ row.owner || '—' }}</span>
-            </td>
-            <td class="process-name truncate">
-              <Tip :text="[row.name, row.user].filter(Boolean).join(' · ')"><span>{{ row.name || '—' }}</span></Tip>
-            </td>
-            <td class="pids">{{ row.pid ?? '—' }} <span>/</span> {{ row.hostPid ?? '—' }}</td>
-            <template v-if="showHost">
-              <td class="user truncate"><Tip :text="row.user"><span>{{ row.user || '—' }}</span></Tip></td>
-              <td class="cpu">{{ percentText(row.cpu) }}</td>
-              <td class="memory">
-                <Tip :text="isKnown(row.memoryPercent) ? '内存占比 ' + percentText(row.memoryPercent) : ''">
-                  <span>{{ formatMemory(row.memory) }}</span>
-                </Tip>
-              </td>
-            </template>
-            <template v-else>
-              <td class="gpu">
-              <button v-if="row.gpu != null" type="button" class="gpu-tag" @click="go('gpu', String(row.gpu) + (row.job ? '?run=' + row.job.id : ''))">
-                  GPU {{ row.gpu }}
-                </button>
-                <span v-else>—</span>
-              </td>
-              <td class="memory">{{ formatMemory(row.memory) }}</td>
-              <td class="duration">{{ elapsed(row.job) || '—' }}</td>
-            </template>
-          </tr>
-        </tbody>
-      </table>
-      <div v-if="!visibleProcesses.length" class="empty">
-        <template v-if="loading">正在读取进程…</template>
-        <template v-else-if="target && refreshError.includes('实验')">实验数据读取失败</template>
-        <template v-else-if="target && !linkedJob">未找到该实验</template>
-        <template v-else-if="showHost && refreshError.includes('主机')">主机进程读取失败</template>
-        <template v-else-if="!showHost && gpuMessage">GPU 监控不可用</template>
-        <template v-else-if="target && !search && selectedGpu === 'all'">该实验暂无{{ showHost ? '主机' : 'GPU' }}进程</template>
-        <template v-else-if="processes.length">没有匹配的进程</template>
-        <template v-else>暂无{{ showHost ? '主机' : 'GPU' }}进程</template>
-        <Button v-if="target || search || selectedGpu !== 'all'" size="sm" variant="outline" @click="clearFilters">
-          清除筛选
+        <Button type="button" size="icon-sm" variant="ghost" class="toggle" :aria-expanded="expanded"
+          :aria-label="expanded ? '收起进程列表' : '展开进程列表'" aria-controls="process-list" @click="expanded = !expanded">
+          <ChevronDown aria-hidden="true" />
         </Button>
       </div>
-      <div v-if="pageCount > 1" class="pagination">
-        <span>第 {{ pageNumber }} / {{ pageCount }} 页</span>
-        <Button type="button" variant="outline" size="icon-sm" aria-label="上一页"
-          :disabled="pageNumber <= 1" @click="changePage(-1)"><ChevronLeft /></Button>
-        <Button type="button" variant="outline" size="icon-sm" aria-label="下一页"
-          :disabled="pageNumber >= pageCount" @click="changePage(1)"><ChevronRight /></Button>
+
+      <div v-show="expanded" id="process-list">
+        <table aria-labelledby="process-heading" :class="{ 'host-table': showHost }">
+          <thead>
+            <tr>
+              <th v-for="keys in headings" :key="keys[0]" scope="col"
+                :aria-sort="keys.includes(sortKey) ? (descending ? 'descending' : 'ascending') : undefined">
+                <div class="sort-group">
+                  <template v-for="(key, index) in keys" :key="key">
+                    <span v-if="index" aria-hidden="true">/</span>
+                    <button type="button" class="sort" :class="{ active: sortKey === key }" @click="sortBy(key)">
+                      {{ columns[key] }}
+                      <component :is="sortKey === key ? (descending ? ArrowDown : ArrowUp) : ArrowUpDown"
+                        :size="12" aria-hidden="true" />
+                    </button>
+                  </template>
+                </div>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in rows" :key="`${row.gpu ?? 'host'}-${row.hostPid}`">
+              <td class="job">
+                <Tip v-if="row.job" :text="row.job.name">
+                  <button type="button" class="entry" @click="go('experiments', row.job.id)">
+                    <Flask :size="15" aria-hidden="true" />
+                    <span class="truncate">{{ row.job.name || '#' + row.job.id }}</span>
+                  </button>
+                </Tip>
+                <span v-else class="muted">未关联实验</span>
+              </td>
+              <td class="container-name">
+                <Tip v-if="row.container" :text="[row.container, row.group].filter(Boolean).join(' · ')">
+                  <button type="button" class="entry" @click="go('containers', row.container)">
+                    <Box :size="15" aria-hidden="true" />
+                    <span class="truncate">{{ row.container }}</span>
+                  </button>
+                </Tip>
+                <span v-else>{{ row.owner || '—' }}</span>
+                <Tip :text="row.group"><span class="secondary truncate" :class="{ grouped: row.group }">{{ row.group || '未分组' }}</span></Tip>
+              </td>
+              <td class="process-name truncate">
+                <Tip :text="row.name"><span class="block truncate">{{ row.name || '—' }}</span></Tip>
+                <Tip :text="row.user"><span class="secondary truncate">{{ row.user || '—' }}</span></Tip>
+              </td>
+              <td class="pids">{{ row.pid ?? '—' }} <span>/</span> {{ row.hostPid ?? '—' }}</td>
+              <template v-if="showHost">
+                <td class="cpu">{{ percentText(row.cpu) }}</td>
+                <td class="memory">
+                  {{ formatMemory(row.memory) }}
+                  <span class="secondary">{{ percentText(row.memoryPercent) }}</span>
+                </td>
+              </template>
+              <template v-else>
+                <td class="gpu">
+                  <button v-if="row.gpu != null" type="button" class="gpu-tag" @click="openGpuProcess(row)">
+                    GPU {{ row.gpu }}
+                  </button>
+                  <span v-else>—</span>
+                </td>
+                <td class="memory">{{ formatMemory(row.memory) }}</td>
+                <td class="duration">{{ elapsed(row.job) || '—' }}</td>
+              </template>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="!visibleProcesses.length" class="empty" role="status">
+          <template v-if="loading">正在读取进程…</template>
+          <template v-else-if="runId && refreshError.includes('实验')">实验数据读取失败</template>
+          <template v-else-if="runId && !linkedJob">未找到该实验</template>
+          <template v-else-if="showHost && refreshError.includes('主机')">主机进程读取失败</template>
+          <template v-else-if="!showHost && gpuMessage">{{ gpuMessage }}</template>
+          <template v-else-if="runId && !search && selectedGpu === 'all'">该实验暂无{{ showHost ? '主机' : 'GPU' }}进程</template>
+          <template v-else-if="processes.length">没有匹配的进程</template>
+          <template v-else>暂无{{ showHost ? '主机' : 'GPU' }}进程</template>
+          <Button v-if="runId || search || selectedGpu !== 'all'" size="sm" variant="outline" @click="clearFilters">
+            清除筛选
+          </Button>
+        </div>
+        <div v-if="!showAll && pageCount > 1" class="pagination">
+          <span>第 {{ pageNumber }} / {{ pageCount }} 页</span>
+          <Button type="button" variant="outline" size="icon-sm" aria-label="上一页"
+            :disabled="pageNumber <= 1" @click="changePage(-1)"><ChevronLeft /></Button>
+          <Button type="button" variant="outline" size="icon-sm" aria-label="下一页"
+            :disabled="pageNumber >= pageCount" @click="changePage(1)"><ChevronRight /></Button>
+        </div>
       </div>
     </section>
   </div>
@@ -446,14 +509,17 @@ function exportProcesses() {
 
 <style scoped>
 .overview {
+  position: relative;
   container-type: inline-size;
   --gutter: clamp(16px, 2cqi, 24px);
 }
-.updated, .metric h2, .section-heading, .filters, .field, .entry, .sort, .empty {
+.actions, .sort-group, .updated, .metric h2, .section-heading, .filters, .field, .entry, .sort, .empty {
   display: flex;
   align-items: center;
 }
+.actions { gap: 8px; }
 .updated {
+  margin-right: auto;
   gap: 8px;
   font-size: 12px;
   color: var(--muted);
@@ -612,7 +678,7 @@ function exportProcesses() {
 .gpu-row:is(:hover, :focus-visible) { background: var(--soft); }
 .gpu-row:focus-visible { outline-offset: -2px; }
 .gpu-row:is(:hover, :focus-visible) .rank-track i { background: var(--accent); }
-.process-panel { overflow: hidden; scroll-margin-block: 12px; }
+.process-panel { margin-top: 16px; overflow: hidden; scroll-margin-block: 12px; }
 .process-tools {
   flex-wrap: wrap;
   padding: 16px var(--gutter);
@@ -663,6 +729,9 @@ function exportProcesses() {
   background: var(--soft);
 }
 .filters { gap: 8px; }
+.filters :deep(.compact-sort) { display:none; }
+.toggle { color: var(--muted); }
+.toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .pagination {
   display: flex;
   align-items: center;
@@ -674,39 +743,17 @@ function exportProcesses() {
   font-size: 12px;
 }
 .pagination span { margin-right: 6px; }
-.field {
-  position: relative;
-  height: 31px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  font-size: 13px;
-  box-shadow: 0 1px 2px #191b2006;
-  transition: border-color 180ms, box-shadow 180ms;
-}
-.field:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px #087f9614;
-}
+.field { position: relative; height: 31px; }
 .field > svg {
   position: absolute;
   left: 10px;
   color: var(--muted);
   pointer-events: none;
 }
-.field input {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  padding: 0 27px 0 31px;
-  font: inherit;
-  background: transparent;
-  border: none;
-  outline: none;
-  appearance: none;
-}
+.field :deep(input) { height: 100%; padding-inline: 31px 27px; font-size: 13px; }
 .filters :deep(.gpu-filter) { min-width:122px; font-size:13px; height:31px; padding-inline:10px; border-radius:9px; }
 .search { width: clamp(204px, 21cqi, 268px); }
-.search input::placeholder { color: var(--muted); }
+.search :deep(input::placeholder) { color: var(--muted); }
 .search button {
   display: grid;
   place-items: center;
@@ -733,21 +780,25 @@ th {
   font-size: 12px;
   font-weight: 500;
 }
-th:first-child { width: 20%; }
-th:nth-child(2) { width: 14%; }
-th:nth-child(3) { width: 14%; }
-th:nth-child(4) { width: 18%; }
-th:nth-child(5) { width: 10%; }
+th:first-child { width: 18%; }
+th:nth-child(2), th:nth-child(3) { width: 15%; }
+th:nth-child(4) { width: 19%; }
+table:not(.host-table) th:nth-child(5) { width: 9%; }
+.host-table th:first-child { width: 21%; }
 th:first-child, td:first-child { padding-left: var(--gutter); }
 th:last-child, td:last-child { padding-right: var(--gutter); }
 th:nth-last-child(-n + 2), td:nth-last-child(-n + 2) { text-align: right; }
 .sort {
   font: inherit;
-  gap: 4px;
+  gap: 2px;
   min-height: 32px;
 }
-th:nth-last-child(-n + 2) .sort { margin-left: auto; }
-.sort:is(:hover, :focus-visible), th[aria-sort] .sort { color: var(--text); }
+.sort-group { gap: 4px; }
+.sort-group span, .sort:not(.active) svg { opacity: .6; }
+th:nth-last-child(-n + 2) .sort-group { justify-content: end; }
+.sort:is(:hover, :focus-visible), .sort.active { color: var(--accent); }
+.secondary { display: block; color: var(--muted); font-size: 11.5px; font-weight: 430; }
+.container-name .entry { min-height: 20px; }
 tbody tr { transition: background-color 180ms; }
 tbody tr:is(:hover, :focus-within) { background: #fafafb; }
 td { height: 49px; }
@@ -787,8 +838,10 @@ td { height: 49px; }
 }
 @container (min-width: 760px) and (max-width: 959px) {
   th, td { padding-inline: 5px; }
-  th:first-child { width: 18%; }
-  th:nth-child(4) { width: 19%; }
+  th:first-child { width: 16%; }
+  th:nth-child(4) { width: 21%; }
+  .sort-group { gap: 2px; }
+  .sort { gap: 0; }
   table { font-size: 12px; }
   th { font-size: 11.5px; }
 }
@@ -799,7 +852,12 @@ td { height: 49px; }
   .metric:nth-child(n + 3) { border-top: 1px solid var(--line); }
   .analytics { grid-template-columns: minmax(0, 1fr); }
   .gpu-list { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
-  .process-tools { padding-block: 14px; }
+  .process-tools { padding-block: 14px; gap: 10px; }
+  .process-title, .process-title:has(.job-filter) { flex-basis: 0; flex-wrap: wrap; }
+  .toggle { align-self: flex-start; }
+  .filters { order: 1; width: 100%; flex-wrap: wrap; }
+  .filters :deep(.compact-sort) { display: inline-flex; }
+  .search { flex: 1; min-width: 160px; }
   thead { display: none; }
   table, tbody { display: block; }
   tbody tr {
@@ -814,10 +872,14 @@ td { height: 49px; }
   .job { grid-area: job; font-size: 14px; }
   .container-name { grid-area: container; }
   .gpu { grid-area: gpu; justify-self: end; }
-  .host-table tr { grid-template-areas: "name cpu" "container memory" "job user" "pids pids"; }
+  .host-table tr { grid-template-areas: "name cpu" "container memory" "job job" "pids pids"; }
   .host-table .process-name { color: var(--text); font-weight: 550; font-size: 14px; }
   .host-table .job { font-size: 12px; }
-  .user { grid-area: user; max-width: 100px; text-align: right; color: var(--muted); font-size: 12px; }
+  .secondary { white-space: normal; overflow-wrap: anywhere; }
+  .process-name { white-space: normal; overflow-wrap: anywhere; }
+  .process-name > span { white-space: normal; }
+  .process-name .secondary::before { content: "用户 "; }
+  .container-name .grouped::before { content: "分组 "; }
   .cpu { grid-area: cpu; }
   .cpu::before { content: "CPU "; color: var(--muted); font-size: 12px; }
   .memory { grid-area: memory; }
@@ -833,13 +895,13 @@ td { height: 49px; }
   tbody tr:nth-child(even) { border-left: 1px solid var(--line); }
 }
 @container (max-width: 605px) {
-  .filters { width: 100%; flex-wrap: wrap; }
-  .process-title { flex-wrap: wrap; }
-  .search { flex: 1 1 145px; min-width: 0; }
-  .search:has(+ .gpu-filter) { flex-basis: 100%; }
-  .field input { font-size: 16px; }
-  .field input::placeholder { font-size: 13px; }
-  .filters :deep(.gpu-filter) { flex: 1; height:36px; }
+  .updated { order: 1; flex-basis: 100%; }
+  .process-panel { margin-top: 12px; }
+  .search { flex: 1 1 100%; min-width: 0; }
+  .field :deep(input) { font-size: 16px; }
+  .field :deep(input::placeholder) { font-size: 13px; }
+  .filters :deep(.gpu-filter) { flex: 1; min-width: 98px; height: 36px; }
+  .filters > button { padding-inline: 7px; gap: 4px; }
   .filters > button, .field { height: 36px; }
   .analytics { margin-block: 12px; gap: 12px; }
   .gpu-list { grid-template-columns: minmax(0, 1fr); grid-auto-rows: 36px; }
@@ -856,6 +918,9 @@ td { height: 49px; }
   .updated { font-size: 11px; }
 }
 @container (max-width: 335px) {
+  .filters { gap: 5px; }
+  .filters > button { padding-inline: 5px; }
+  .modes button { padding-inline: 7px; }
   .microbars, .microline, .meter { display: none; }
   .pids { white-space: normal; }
 }

@@ -13,16 +13,39 @@ export function toast(text, warn = false) {
   dismiss = setTimeout(() => { message.value = '' }, warn ? 4200 : 2200)
 }
 
-const pages = ['experiments', 'overview', 'gpu', 'containers', 'settings']
+export const pages = {
+  experiments:'实验看板', overview:'整机概览', gpu:'显卡监控',
+  containers:'LXC 容器', storage:'存储与备份', docker:'Docker',
+  frp:'端口转发', documents:'文档', settings:'系统设置',
+}
 export const page = ref('overview')
 export const target = ref('')
+export const routeQuery = shallowRef(new URLSearchParams())
 export const linkedRun = ref('')
 export const navigation = ref(0)
+// Keep links bookmarked in the main UI usable on the preview instance.
+const aliases = {
+  dashboard:'frp', 'port-forwards':'frp', lxc:'containers', 'lxc-monitor':'containers',
+  document:'documents', 'gpu-monitor':'gpu', login:'overview',
+}
+if (location.pathname !== '/' && !location.hash) {
+  const path = location.pathname.slice(1)
+  const key = aliases[path] || path
+  const params = new URLSearchParams(location.search)
+  let id = ''
+  if (path === 'lxc-monitor') params.set('monitor', '1')
+  if (key === 'gpu' && params.get('tab') === 'interconnect') id = 'interconnect'
+  if (['experiments','overview'].includes(key) && /^\d+$/.test(params.get('run'))) id = params.get('run')
+  if (Object.hasOwn(pages,key)) {
+    history.replaceState(null,'','/#' + key + (id ? '/' + id : '') + (params.size ? '?' + params : ''))
+  }
+}
 function readHash() {
   const [path, query] = location.hash.slice(1).split('?')
   const [next, id] = path.split('/')
-  linkedRun.value = new URLSearchParams(query).get('run') || ''
-  page.value = pages.includes(next) ? next : 'overview'
+  routeQuery.value = new URLSearchParams(query)
+  linkedRun.value = routeQuery.value.get('run') || ''
+  page.value = Object.hasOwn(pages,next) ? next : 'overview'
   target.value = id || ''
   navigation.value++
 }
@@ -40,13 +63,12 @@ export const username = ref('')
 export const versionInfo = shallowRef({})
 export const reportStatus = shallowRef({})
 export const reporting = computed(() => reportStatus.value.enabled === true)
-export const reportUrl = computed(() => reportStatus.value.host ? 'http://' + reportStatus.value.host : '')
 export const gpuRange = ref('1h')
 export const hostRange = ref('1h')
 export const gpuStatus = shallowRef({})
 export const hostStatus = shallowRef({})
-const lxc = shallowRef({})
-const lxcMetrics = shallowRef({})
+export const lxc = shallowRef({})
+export const lxcMetrics = shallowRef({})
 const experiments = shallowRef([])
 export const jobs = computed(() => experiments.value.map(experiment))
 export const running = computed(() => jobs.value.filter(job=>job.status==='running' || job.status==='stale'))
@@ -91,7 +113,7 @@ function sample(force=false) {
   if (force || page.value==='overview' || errors.value['主机']) {
     actions.push(read('主机','/host/metrics?range='+range,data=>{hostStatus.value=data},force))
   }
-  if (force || page.value==='containers' || errors.value['容器指标']) {
+  if (force || (page.value==='containers' && routeQuery.value.get('monitor')!=='1') || errors.value['容器指标']) {
     actions.push(read('容器指标','/lxc/metrics',data=>{lxcMetrics.value=data},force))
   }
   if (force || page.value==='settings' || page.value==='experiments' || errors.value['上报']) {
@@ -120,11 +142,12 @@ export async function refresh(force=true) {
   clearTimeout(pollTimer)
   const list = inventory(force)
   await sample(force)
-  if (page.value==='containers') await list
+  const needsInventory = ['containers','storage'].includes(page.value)
+  if (needsInventory) await list
   if (generation!==epoch) return
   loading.value = false
   pollTimer = setTimeout(()=>{ if (!document.hidden) refresh(false) },5000)
-  if (force && page.value!=='containers') await list
+  if (force && !needsInventory) await list
 }
 
 function clearData() {
@@ -153,7 +176,7 @@ watch(session, token=>{
 
 watch([page,gpuRange,hostRange],()=>{
   if (!session.value) return
-  if (page.value==='containers') nextInventory = 0
+  if (['containers','storage'].includes(page.value)) nextInventory = 0
   refresh(false)
 })
 document.addEventListener('visibilitychange',()=>{

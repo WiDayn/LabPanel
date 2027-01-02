@@ -63,8 +63,9 @@ const legend = computed(() => [...new Set(pairs.value.map(pair => pair[mode.valu
 const actions = { path: '到', read: '读取', write: '写入' }
 function cellLabel(pair) {
   const code = pair[mode.value]
-  return ['GPU ' + pair.source.index + ' ' + actions[mode.value] + ' GPU ' + pair.target.index,
-    code, describe(code)].filter(Boolean).join('，')
+  const direction = 'GPU ' + pair.source.index + ' ' + actions[mode.value] + ' GPU ' + pair.target.index
+  const labels = new Set([direction, pair.details[mode.value]?.label, code, describe(code)])
+  return [...labels].filter(Boolean).join('，')
 }
 function tone(code) {
   if (/^NV[0-9]+$/.test(code) || code === 'OK' || code === '支持') return 'supported'
@@ -124,7 +125,7 @@ function links(gpu) {
   if (pcie) {
     const current = spec(pcie.linkGeneration, pcie.linkWidth)
     const max = spec(pcie.maxLinkGeneration, pcie.maxLinkWidth)
-    if (current || max || pcie.detected || rateAvailable(pcie.rxBytesPerSecond) || rateAvailable(pcie.txBytesPerSecond)) {
+    if (current || max || rateAvailable(pcie.rxBytesPerSecond) || rateAvailable(pcie.txBytesPerSecond)) {
       rows.push({ gpu, protocol: 'PCIe', current, max, rx: pcie.rxBytesPerSecond, tx: pcie.txBytesPerSecond })
     }
   }

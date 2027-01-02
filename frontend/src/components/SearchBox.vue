@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
-import { Search, Layers, ServerRack, Gpu, Flask, ReturnKey, Settings } from '@/icons'
+import { Search, Layers, ServerRack, Gpu, Flask, ReturnKey, Settings, HardDrive, Network, Box, FileText } from '@/icons'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { containers, go, gpus, jobs, statusLabel, gpuProcesses } from '@/lib/lab'
 
@@ -17,13 +17,18 @@ const results = computed(() => {
     ...gpus.value.map(g => ({ name:'GPU '+g.index, meta:g.name+(g.util==null?'':' · '+g.util+'%'), icon:Gpu, page:'gpu', id:String(g.index) })),
     ...gpuProcesses.value.filter(p=>!p.job).map(p=>({
       name:p.name+' · '+p.hostPid,meta:'GPU '+p.gpu+' · '+p.owner,icon:Gpu,page:'gpu',
-      id:String(p.gpu),row:p.hostPid,keywords:[p.user,p.group].join(' '),
+      id:String(p.gpu)+'?pid='+p.hostPid,keywords:[p.user,p.group].join(' '),
     })),
     {name:'整机概览',meta:'进程监控',page:'overview',icon:ServerRack},
     {name:'显卡监控',meta:'GPU',page:'gpu',icon:Gpu},
     {name:'实验看板',meta:'',page:'experiments',icon:Flask},
-    {name:'LXC 容器',meta:'',page:'containers',icon:Layers},
-    {name:'系统设置',meta:'',page:'settings',icon:Settings,keywords:'系统标题 实验上报 管理员账号 密码 系统更新'},
+    {name:'LXC 容器',meta:'',page:'containers',icon:Layers,keywords:'创建 分组 SSH'},
+    {name:'容器监控',meta:'LXC · Docker',page:'containers',id:'?monitor=1',icon:Layers},
+    {name:'存储与备份',meta:'LXC',page:'storage',icon:HardDrive,keywords:'迁移 挂载 存储池 归档 恢复'},
+    {name:'Docker',meta:'容器与镜像',page:'docker',icon:Box},
+    {name:'端口转发',meta:'FRP',page:'frp',icon:Network,keywords:'frpc 隧道 代理 绑定'},
+    {name:'文档',meta:'Markdown',page:'documents',icon:FileText,keywords:'笔记'},
+    {name:'系统设置',meta:'',page:'settings',icon:Settings,keywords:'系统标题 实验上报 管理员账号 密码 系统更新 环境检查'},
     {name:'显卡互连',meta:'GPU 拓扑',page:'gpu',id:'interconnect',icon:Gpu,keywords:'PCIe P2P NVLink'}
   ]
   return items.filter(item => [item.name,item.meta,item.keywords].join(' ').toLowerCase().includes(term))
@@ -58,7 +63,7 @@ function select(item) {
         <button @click="open=false">Esc</button>
       </div>
       <div id="search-results" ref="list" role="listbox" class="results">
-        <button v-for="(item,i) of results" :key="[item.page,item.id,item.row].join('-')" :id="'result-'+i" role="option" :aria-selected="cursor===i"
+        <button v-for="(item,i) of results" :key="[item.page,item.id].join('-')" :id="'result-'+i" role="option" :aria-selected="cursor===i"
           tabindex="-1" @pointermove="cursor=i" @click="select(item)">
           <component :is="item.icon" :size="16" />
           <span class="truncate">{{ item.name }}</span>

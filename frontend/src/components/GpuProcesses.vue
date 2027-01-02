@@ -3,65 +3,64 @@ import { computed, ref, useId, watch } from 'vue'
 import { ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Box, ChevronDown, Search, Terminal, X } from '@/icons'
 import { Button } from '@/components/ui/button'
 import Tip from './Tip.vue'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import ProcessSort from './monitor/ProcessSort.vue'
+import { useProcessTable, verifiedProcesses } from './monitor/useProcessTable'
 import { Input } from '@/components/ui/input'
-import { go, gpuProcesses } from '@/lib/lab'
+import { go, gpuProcesses, gpuStatus, refreshError } from '@/lib/lab'
 import { formatMemory } from '@/lib/telemetry'
 
 const props = defineProps({
   selected: { type: Object, default: null },
   jobId: { type: String, default: '' },
+  hostPid: { type: Number, default: null },
+  active: Boolean,
 })
 const id = useId()
 const open = ref(true)
 const frame = ref(null)
-const sortOpen = ref(false)
-const query = ref('')
+const panel = ref(null)
+const searchField = ref(null)
+const includeOthers = ref(false)
 const columns = {
   gpu: 'GPU', name: '进程', pid: '容器 PID', hostPid: '母机 PID',
   user: '用户', group: '分组', owner: '归属', memory: '显存',
 }
-const sortKey = ref('memory')
-const descending = ref(true)
+const filtered = computed(() => props.selected && !includeOthers.value)
+const scoped = computed(() => {
+  const source = verifiedProcesses(gpuProcesses.value)
+  return filtered.value ? source.filter(row => row.gpu === props.selected.index) : source
+})
+const { query, sortKey, descending, sortBy, rows } = useProcessTable(scoped, 'memory')
 const direction = computed(() => descending.value ? 'descending' : 'ascending')
 const arrow = computed(() => descending.value ? ArrowDown : ArrowUp)
-const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
-
-function sortBy(key) {
-  descending.value = sortKey.value === key && !descending.value
-  sortKey.value = key
-  sortOpen.value = false
-  frame.value.scrollTop = 0
-}
-
-function compare(a, b) {
-  const left = a[sortKey.value]
-  const right = b[sortKey.value]
-  const missingLeft = left == null || left === ''
-  const missingRight = right == null || right === ''
-  if (missingLeft || missingRight) return Number(missingLeft) - Number(missingRight)
-  const delta = typeof left === 'number' ? left - right : collator.compare(left, right)
-  return (descending.value ? -delta : delta) || a.gpu - b.gpu || a.hostPid - b.hostPid
-}
-
-const scoped = computed(() => gpuProcesses.value.filter(row => !props.selected || row.gpu === props.selected.index))
-const rows = computed(() => {
-  const term = query.value.trim().toLowerCase()
-  return scoped.value.filter(row => {
-    if (!term) return true
-    const fields = [row.name, row.pid, row.hostPid, row.user, row.group, row.owner,
-      row.job?.name, row.job && '#' + row.job.id, row.gpu != null ? 'GPU ' + row.gpu : null]
-    return fields.some(field => field != null && String(field).toLowerCase().includes(term))
-  }).sort(compare)
+const link = computed(() => {
+  if (props.jobId) return '实验 #' + props.jobId
+  return props.hostPid ? '母机 PID ' + props.hostPid : ''
 })
-const linked = computed(() => Boolean(props.jobId && rows.value.some(row => row.job?.id === props.jobId)))
-watch(() => props.jobId, job => {
-  if (job) {
+function isLinked(row) {
+  if (props.jobId) return row.job?.id === props.jobId
+  return props.hostPid != null && props.hostPid === row.hostPid && props.selected?.index === row.gpu
+}
+const linked = computed(() => Boolean(link.value && rows.value.some(isLinked)))
+
+function clearSearch() {
+  query.value = ''
+  searchField.value?.querySelector('input')?.focus()
+}
+
+watch(() => props.selected?.index, () => { includeOthers.value = false })
+watch(link, value => {
+  if (value) {
     query.value = ''
     open.value = true
   }
 })
-watch([frame, open, linked, query, () => props.jobId, () => props.selected?.index], () => {
+watch([panel, link, () => props.selected?.index], () => {
+  if (!link.value || !props.active || !panel.value) return
+  panel.value.focus({ preventScroll: true })
+  panel.value.scrollIntoView({ block: 'start', container: 'nearest' })
+}, { flush: 'post' })
+watch([frame, open, linked, query, sortKey, descending, filtered, link, () => props.selected?.index], () => {
   if (!open.value || !frame.value) return
   const match = frame.value.querySelector('tr[aria-current]')
   frame.value.scrollTop = match ? match.offsetTop - frame.value.clientHeight / 2 : 0
@@ -69,33 +68,30 @@ watch([frame, open, linked, query, () => props.jobId, () => props.selected?.inde
 </script>
 
 <template>
-  <section class="panel gpu-processes" aria-label="显卡进程">
+  <section ref="panel" tabindex="-1" class="panel gpu-processes" aria-label="显卡进程">
     <header>
-      <h2>显卡进程 <span>{{ rows.length }}<template v-if="query.trim()"> / {{ scoped.length }}</template> 个</span></h2>
-      <div v-if="open && (scoped.length || query)" class="filter-box">
+      <h2>{{ filtered ? 'GPU ' + selected.index + ' 进程' : '显卡进程' }}
+        <span v-if="!gpuStatus.processQueryFailed">{{ rows.length }}<template v-if="query.trim()"> / {{ scoped.length }}</template> 个</span>
+      </h2>
+      <Button v-if="open && selected && (includeOthers || scoped.length !== gpuProcesses.length)"
+        type="button" size="sm" variant="ghost" class="scope" @click="includeOthers = !includeOthers">
+        {{ includeOthers ? '只看 GPU ' + selected.index : '查看全部 GPU' }}
+      </Button>
+      <div v-if="open && (scoped.length || query)" ref="searchField" class="filter-box">
         <Search :size="14" aria-hidden="true" />
-        <Input v-model="query" aria-label="筛选显卡进程、PID、实验、用户、分组或归属" placeholder="筛选进程、PID 或归属" @keydown.esc.stop="query=''" />
-        <Button v-if="query" type="button" size="icon-xs" variant="ghost" aria-label="清除进程筛选" @click="query=''"><X /></Button>
+        <Input v-model="query" aria-label="筛选显卡进程、PID、实验、用户、分组或归属" placeholder="筛选进程、PID 或归属" @keydown.esc.stop.prevent="clearSearch" />
+        <Button v-if="query" type="button" size="icon-xs" variant="ghost" aria-label="清除进程筛选" @click="clearSearch"><X /></Button>
       </div>
-      <Popover v-if="open && rows.length" v-model:open="sortOpen">
-        <PopoverTrigger as-child>
-          <Button type="button" class="compact-sort" variant="outline" size="sm"
-            :aria-label="'排序，按' + columns[sortKey] + (descending ? '降序' : '升序')">
-            {{ columns[sortKey] }} <component :is="arrow" aria-hidden="true" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" class="w-40 p-1" aria-label="进程排序">
-          <button v-for="(label, key) in columns" :key="key" type="button" class="menu-option"
-            :aria-pressed="sortKey === key" @click="sortBy(key)">
-            {{ label }} <component v-if="sortKey === key" :is="arrow" class="end" aria-hidden="true" />
-          </button>
-        </PopoverContent>
-      </Popover>
+      <ProcessSort v-if="open && rows.length" :columns="columns" :sort-key="sortKey" :descending="descending" @sort="sortBy" />
       <Button type="button" variant="ghost" size="sm" class="toggle" :aria-expanded="open"
         :aria-label="open ? '收起显卡进程' : '展开显卡进程'" :aria-controls="id" @click="open = !open">
-        {{ open ? '收起' : '展开' }} <ChevronDown aria-hidden="true" />
+        <span>{{ open ? '收起' : '展开' }}</span> <ChevronDown aria-hidden="true" />
       </Button>
     </header>
+    <div v-if="open && link && !linked && !query.trim() && !gpuStatus.processQueryFailed" class="missing" role="status">
+      {{ jobId && refreshError.includes('实验') ? '实验数据读取失败' : '当前列表未找到' + link + ' 对应的进程' }}
+      <Button v-if="jobId" size="sm" variant="ghost" @click="go('overview', jobId)">查看实验进程 <ArrowUpRight /></Button>
+    </div>
     <div v-show="open" :id="id" ref="frame" class="frame">
       <table v-if="rows.length" aria-label="显卡进程">
         <thead>
@@ -110,10 +106,10 @@ watch([frame, open, linked, query, () => props.jobId, () => props.selected?.inde
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.gpu + '-' + row.hostPid"
-            :aria-current="jobId && row.job?.id === jobId ? 'true' : undefined">
+            :aria-current="isLinked(row) ? 'true' : undefined">
             <td class="gpu">
-              <button v-if="row.gpu != null" type="button" class="text-link" :aria-pressed="!!selected"
-                @click="go('gpu', selected ? '' : String(row.gpu))">GPU {{ row.gpu }}</button>
+              <button v-if="row.gpu != null" type="button" class="text-link" :aria-pressed="selected?.index === row.gpu"
+                @click="go('gpu', selected?.index === row.gpu ? '' : String(row.gpu))">GPU {{ row.gpu }}</button>
               <template v-else>—</template>
             </td>
             <td class="name">
@@ -134,17 +130,23 @@ watch([frame, open, linked, query, () => props.jobId, () => props.selected?.inde
               </button>
               <template v-else>{{ row.owner || '—' }}</template>
             </td>
-            <td class="memory">{{ formatMemory(row.memory) }}</td>
+            <td class="memory">
+              <Tip :text="row.memory >= 1 ? Math.round(row.memory * 1024) + ' MiB' : ''">
+                <span :tabindex="row.memory >= 1 ? 0 : undefined">{{ formatMemory(row.memory) }}</span>
+              </Tip>
+            </td>
           </tr>
         </tbody>
       </table>
+      <div v-else-if="gpuStatus.processQueryFailed" role="status" class="empty">显卡进程采集失败</div>
       <div v-else class="empty"><Terminal :size="17" aria-hidden="true" />{{ query.trim() ? '没有匹配的进程' : '暂无显卡计算进程' }}</div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.gpu-processes { container: processes / inline-size; overflow: hidden; }
+.gpu-processes { container: processes / inline-size; overflow: hidden; scroll-margin-top: 12px; }
+.missing { padding: 0 2cqi 8px; color: var(--muted); font-size: 12px; }
 header, h2, .empty { display: flex; align-items: center; gap: 8px; }
 header { padding: 11px clamp(10px, 2cqi, 20px); flex-wrap:wrap; }
 .filter-box { width:clamp(190px,25cqi,260px); position:relative; }
@@ -157,10 +159,10 @@ header { padding: 11px clamp(10px, 2cqi, 20px); flex-wrap:wrap; }
   .filter-box :deep(input) { font-size:16px; height:36px; }
 }
 h2 { margin-right: auto; font-size: 15px; font-weight: 600; }
-h2 span, .empty, .toggle, .memory span { font-size: 12px; font-weight: 450; color: var(--muted); }
+h2 span, .empty, .toggle { font-size: 12px; font-weight: 450; color: var(--muted); }
 .toggle svg { transition: transform 180ms; }
 .toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
-.compact-sort { display: none; }
+:deep(.compact-sort) { display: none; }
 .empty { justify-content: center; padding: 30px 12px; border-top: 1px solid var(--line); }
 .frame { position: relative; max-height: clamp(260px, 60dvh, 550px); overflow: auto; scroll-padding-top: 38px; animation: enter-view 180ms var(--ease); }
 table { width: 100%; table-layout: fixed; text-align: left; font-size: 13px; }
@@ -187,8 +189,8 @@ tbody tr[aria-current] { background: var(--mint); box-shadow: inset 3px 0 var(--
 
 @container processes (max-width: 850px) {
   .frame { scroll-padding-top: 0; }
-  .compact-sort { display: inline-flex; }
-  .compact-sort, .toggle { padding-inline: 7px; gap: 3px; }
+  :deep(.compact-sort) { display: inline-flex; }
+  :deep(.compact-sort), .toggle { padding-inline: 7px; gap: 3px; }
   thead { display: none; }
   table, tbody { display: block; }
   tbody tr {
@@ -203,6 +205,7 @@ tbody tr[aria-current] { background: var(--mint); box-shadow: inset 3px 0 var(--
   td[data-label] { font-size: 12px; }
   td[data-label]::before { content: attr(data-label); color: var(--muted); margin-right: 6px; }
   .name, .owner { grid-column: 1 / -1; }
+  .name .truncate { white-space: normal; overflow-wrap: anywhere; }
   .memory { grid-area: 1 / 2; }
   .gpu { font-weight: 550; }
 }
@@ -211,5 +214,14 @@ tbody tr[aria-current] { background: var(--mint); box-shadow: inset 3px 0 var(--
   .name { grid-area: 2 / 1 / 4 / 2; }
   .memory { grid-column: 3; }
   .owner { grid-area: 1 / 2; }
+}
+@container processes (width < 450px) {
+  .toggle span { display: none; }
+  .scope { padding-inline: 4px; }
+  header { gap: 5px; }
+}
+@container processes (width < 365px) {
+  .filter-box { flex: 1 1 140px; min-width: 0; }
+  :deep(.compact-sort) { order: 2; }
 }
 </style>
