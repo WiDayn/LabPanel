@@ -70,6 +70,20 @@ export const hostStatus = shallowRef({})
 export const lxc = shallowRef({})
 export const lxcMetrics = shallowRef({})
 const experiments = shallowRef([])
+const receivedAt = ref(0)
+function storeExperiments(data) {
+  receivedAt.value = now.value
+  experiments.value = data || []
+}
+// The list and inspector share one clock even if the user switches experiments between polls.
+export function experimentTime(job) {
+  if (!job.serverTime) return now.value
+  const elapsed = Math.max(0, Math.floor((now.value - receivedAt.value) / 1000))
+  return (job.serverTime + elapsed) * 1000
+}
+export function liveEstimate(job, at) {
+  return job.status === 'running' && at - job.lastReport <= 90000
+}
 export const jobs = computed(() => experiments.value.map(experiment))
 export const running = computed(() => jobs.value.filter(job=>job.status==='running' || job.status==='stale'))
 export const gpus = computed(() => gpuDevices(gpuStatus.value))
@@ -108,7 +122,7 @@ function sample(force=false) {
   const range = page.value==='overview' ? hostRange.value : '1h'
   const actions = [
     read('显卡', '/gpu/monitor?range='+period, data=>{gpuStatus.value=data}, force),
-    read('实验', '/experiments', data=>{experiments.value=data || []},force),
+    read('实验', '/experiments', storeExperiments, force),
   ]
   if (force || page.value==='overview' || errors.value['主机']) {
     actions.push(read('主机','/host/metrics?range='+range,data=>{hostStatus.value=data},force))
@@ -200,7 +214,7 @@ export async function login(name,password) {
 }
 export async function updateNote(id,note) {
   await api('/experiments/'+encodeURIComponent(id)+'/note',{method:'PUT',body:{note}})
-  if (session.value) await read('实验','/experiments',data=>{experiments.value=data || []},true)
+  if (session.value) await read('实验','/experiments',storeExperiments,true)
 }
 
 export const statusLabel = {running:'运行中',stale:'上报中断',done:'已完成',failed:'失败',cancelled:'已取消',exited:'已退出'}

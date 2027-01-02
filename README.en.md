@@ -4,7 +4,11 @@ The `preview` branch provides host, GPU, container and experiment monitoring, LX
 
 For a parallel installation, build a separate `preview` checkout with Node.js 22.12+, pnpm, Go 1.22+ and `./build.sh`. Set `PORT=18081`, `LABPANEL_UPSTREAM=http://127.0.0.1:8080` and `APP_SERVICE=lab-panel-preview` in the service environment. Use this checkout as its working directory. Add `APP_SYSTEMD_SCOPE=user` for user units. Supply the same values in the separate checkout's `.env` for `update.sh`.
 
-The companion admin UI listens on loopback and shares authentication, monitoring and reporting with the host service. Management actions affect the same host. Updates target the preview service. Containers report to `http://kanban.lab-panel.lxd`. In companion mode, the same bridge hostname serves a read-only `/instructions.json` on the preview `PORT`. The standalone gateway serves it on port 80. Copy Prompt selects the correct address automatically. The following quick start describes the main release.
+The companion admin UI listens on loopback and shares authentication, monitoring and reporting with the host service. Management actions affect the same host. Updates target the preview service. Containers report to `http://kanban.lab-panel.lxd`. In companion mode, the same bridge hostname serves a read-only `/instructions.json` on the preview `PORT`. The standalone gateway serves it on port 80. Copy Prompt selects the correct address automatically.
+
+When running alongside 1.3.x, set `LABPANEL_STAGE_SOURCE` in the preview service’s `.env` to the absolute path of the host metrics database. The companion reads stage transitions every two seconds in read-only mode and stores timestamps in its own `data/experiment-stages.json`. Missing intermediate transitions produce a combined duration. A standalone installation records each transition at report time.
+
+The following quick start describes the main release.
 
 **A lightweight control panel for lab GPU servers and self-hosted Linux machines.**
 

@@ -27,7 +27,9 @@ func main() {
 		if port == "" {
 			log.Fatal("PORT is required for the companion service")
 		}
-		router, err := handlers.CompanionRouter(upstream)
+		history, stopHistory := service.StartStageHistory(os.Getenv("LABPANEL_STAGE_SOURCE"), "data/experiment-stages.json")
+		defer stopHistory()
+		router, err := handlers.CompanionRouter(upstream, history)
 		if err != nil {
 			log.Fatal(err)
 		}

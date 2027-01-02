@@ -28,6 +28,7 @@ type Experiment struct {
 	Note            string              `json:"note"`
 	Source          string              `json:"source"`
 	Stages          []string            `json:"stages"`
+	StageStarts     map[int]int64       `json:"stageStarts,omitempty"`
 	Started         int64               `json:"started"`
 	Updated         int64               `json:"updated"`
 	GPU             string              `json:"gpu"`
@@ -143,6 +144,19 @@ func (r Experiment) valid() bool {
 // Keep an independent baseline for each stage. Resumed jobs may start with
 // a nonzero counter, so only use observations made after registration.
 func (r *experimentRecord) advance(next Progress, now int64) {
+	// A counter can change units mid-step. Keep the step's original start
+	// separate from the throughput baseline, which resets on a unit change.
+	if r.StageStarts == nil {
+		r.StageStarts = make(map[int]int64)
+		if r.Step == 1 && r.Started > 0 {
+			r.StageStarts[1] = r.Started
+		} else if r.Step > 0 && r.StageStart >= r.Started && r.StageStart > 0 {
+			r.StageStarts[r.Step] = r.StageStart
+		}
+	}
+	if next.Step != r.Step || (r.StageStart == 0 && r.Started == now) {
+		r.StageStarts[next.Step] = now
+	}
 	if r.StageStart == 0 && r.Updated > 0 {
 		r.StageStart, r.StageBase = r.Updated, r.Value
 	}
@@ -199,6 +213,7 @@ func RegisterExperiment(peer Reporter, input Experiment) (int64, error) {
 	input.Container = peer.Container
 	input.clearGPUs()
 	input.Started = now
+	input.StageStarts = nil
 	input.Processes = nil
 	input.ServerTime = 0
 	ids, err := workerIDs(input.LocalPID, input.LocalPIDs)

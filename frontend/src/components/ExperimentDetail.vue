@@ -1,13 +1,13 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import {
-  ArrowUpRight, Box, Check, ChevronDown, ChevronRight, Clock, Copy, FileText, Folder, Gpu, Info,
+  ArrowUpRight, Box, Check, ChevronDown, ChevronRight, Clock, Copy, Folder, Gpu, Info,
   Pencil, Timer, X,
 } from '@/icons'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
-import { containers, duration, go, gpus, now, statusLabel, toast, updateNote } from '@/lib/lab'
+import { clock, containers, duration, experimentTime, go, gpus, liveEstimate, statusLabel, toast, updateNote } from '@/lib/lab'
 import { copyText } from '@/lib/copy'
 import { cardColor, formatMemory } from '@/lib/telemetry'
 import ExperimentTrend from './ExperimentTrend.vue'
@@ -36,16 +36,20 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {
 function timestamp(ms) {
   return ms > 0 && Number.isFinite(ms) ? dateFormat.format(ms) : '—'
 }
+function shortTime(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return '—'
+  const date = new Date(ms)
+  const today = new Date(serverNow.value)
+  if (date.getFullYear() !== today.getFullYear()) return timestamp(ms)
+  if (date.toDateString() === today.toDateString()) return clock(ms, true)
+  return timestamp(ms).slice(5)
+}
 
-// Use the server clock as the baseline even if the browser clock differs.
-const sampledAt = ref(now.value)
-watch(() => props.job.serverTime, () => { sampledAt.value = now.value })
-const serverNow = computed(() => props.job.serverTime
-  ? props.job.serverTime * 1000 + Math.max(0, now.value - sampledAt.value)
-  : now.value)
+const serverNow = computed(() => experimentTime(props.job))
+const fresh = computed(() => liveEstimate(props.job, serverNow.value))
 const elapsed = computed(() => {
-  const { startedAt, status, lastReport, endedAt } = props.job
-  const end = status === 'running' ? serverNow.value : (endedAt || lastReport)
+  const { startedAt, lastReport, endedAt } = props.job
+  const end = fresh.value ? serverNow.value : (endedAt || lastReport)
   return startedAt > 0 && end >= startedAt ? duration(end - startedAt) : '—'
 })
 const estimateSources = {
@@ -54,19 +58,48 @@ const estimateSources = {
   history: '根据相同容器、目录、名称及阶段的最近成功实验耗时中位数估算',
   stages: '按当前阶段的进度，假设后续阶段耗时相近。不同阶段工作量差异较大时误差会增加。',
 }
-const estimate = computed(() => {
-  const { status, eta, stageEta, estimateSource, lastReport } = props.job
-  if (status !== 'running' || serverNow.value - lastReport > 90000) return null
-  if (eta > serverNow.value) {
-    const label = estimateSource === 'stages' ? '全程粗估' : '预计实验完成'
-    let explanation = estimateSources[estimateSource] || ''
-    if (stageEta > serverNow.value && stageEta !== eta) {
-      explanation += ' · 预计当前阶段结束 ' + timestamp(stageEta)
+const finishAt = computed(() => fresh.value && props.job.eta > serverNow.value ? props.job.eta : null)
+const stageFinish = computed(() => {
+  const { step, total, stageEta } = props.job
+  if (!fresh.value || total < 2) return null
+  if (step === total && finishAt.value) return finishAt.value
+  if (stageEta <= serverNow.value || (finishAt.value && stageEta > finishAt.value)) return null
+  return stageEta
+})
+const explanation = computed(() => finishAt.value && estimateSources[props.job.estimateSource])
+
+// Reporters use one-based steps. A gap is one measured interval, never
+// multiple guessed durations. Keep the range visible as later steps arrive.
+const stages = computed(() => {
+  const { stages, stageStarts, step, startedAt, lastReport, status } = props.job
+  const rows = stages.map((name, i) => {
+    const at = stageStarts?.[i + 1] * 1000
+    const start = i < step && at > 0 && at >= startedAt && at <= lastReport ? at : null
+    const current = i + 1 === step
+    const complete = i + 1 < step || (current && status === 'done')
+    return { number:i+1, name, start, current, complete, spent:null, range:'' }
+  })
+  let from = 0
+  for (let i = 0; i < rows.length && rows[i].complete; i++) {
+    const end = rows[i].current ? lastReport : rows[i+1]?.start
+    if (!end) continue
+    const start = rows[from].start
+    // A mid-run registration can start in Step N without timing Steps 1…N-1.
+    const sinceRegistration = from === 0 && startedAt > 0 && end > startedAt && !rows[i].current
+    if ((start && end >= start) || (!start && sinceRegistration)) {
+      rows[i].spent = duration(end - (start || startedAt))
+      if (from < i) rows[i].range = (from + 1) + '–' + (i + 1) + ' 合计'
     }
-    return { time:eta, label, explanation }
+    from = i + 1
   }
-  if (stageEta > serverNow.value) return { time:stageEta, label:'预计阶段结束', explanation:estimateSources.rate }
-  return null
+  return rows
+})
+const stageElapsed = computed(() => {
+  const { step, total, status } = props.job
+  const start = stages.value[step - 1]?.start
+  if (status === 'done' || total < 2 || !start) return null
+  const end = fresh.value ? serverNow.value : props.job.lastReport
+  return end >= start ? duration(end - start) : null
 })
 
 const phaseList = ref(null)
@@ -150,7 +183,7 @@ async function save() {
     <section class="panel visual">
       <div class="title">
         <div class="job-heading">
-          <FileText :size="17" />
+          <span class="run-id">#{{ job.id }}</span>
           <h2>{{ job.name }}</h2>
           <span class="status"><i></i>{{ job.state || statusLabel[job.status] }}</span>
         </div>
@@ -160,7 +193,6 @@ async function save() {
         <span v-else-if="job.container" class="container-link"><Box :size="14" />{{ job.container }}</span>
       </div>
       <div class="meta">
-        <span>#{{ job.id }}</span>
         <Popover v-if="paths.length">
           <PopoverTrigger class="location" aria-label="查看并复制实验路径">
             <Folder :size="14" /><span class="truncate">{{ paths[0][1] }}</span><ChevronDown :size="13" />
@@ -172,53 +204,73 @@ async function save() {
             </div>
           </PopoverContent>
         </Popover>
+        <Tip v-if="(live || exited) && job.lastReport" :text="'最近上报 ' + timestamp(job.lastReport)">
+          <time class="updated" tabindex="0">{{ shortTime(job.lastReport) }} 更新</time>
+        </Tip>
       </div>
-      <div class="chart-and-phases" :class="{single:job.stages.length <= 1}">
-        <ExperimentTrend :job="job" />
-        <div v-if="job.stages.length > 1" class="phases">
-          <h3>实验阶段</h3>
+      <div class="chart-and-phases" :class="{single:stages.length <= 1}">
+        <ExperimentTrend :job="job">
+          <template #elapsed>
+            <span v-if="stageElapsed" class="stage-elapsed">{{ fresh ? '本步已用' : '本步用时' }} {{ stageElapsed }}</span>
+          </template>
+          <template #timing>
+            <div v-if="stageFinish" class="stage-finish">
+              <span>本步预计完成 <time>{{ shortTime(stageFinish) }}</time></span>
+              <span>剩余 {{ duration(stageFinish - serverNow) }}</span>
+            </div>
+          </template>
+        </ExperimentTrend>
+        <div v-if="stages.length > 1" class="phases">
+          <div class="phases-head">
+            <h3>实验阶段</h3>
+            <span v-if="stages.some(s => s.spent)">耗时</span>
+          </div>
           <ol ref="phaseList" aria-label="实验阶段">
-            <li v-for="(name,i) in job.stages" :key="i" :class="{past:i+1 < job.step}"
-              :aria-current="i+1 === job.step ? 'step' : undefined">
+            <li v-for="stage in stages" :key="stage.number" :class="{past:stage.complete}"
+              :aria-current="stage.current ? 'step' : undefined">
               <span class="number">
-                <Check v-if="i+1 === job.step && job.status === 'done'" :size="12" />
-                <X v-else-if="i+1 === job.step && job.status === 'failed'" :size="12" />
-                <template v-else>{{ i+1 }}</template>
+                <Check v-if="stage.complete" :size="11" />
+                <X v-else-if="stage.current && job.status === 'failed'" :size="11" />
+                <template v-else>{{ stage.number }}</template>
               </span>
-              {{ name }}
+              <Tip :text="'Step ' + stage.number + ' · ' + stage.name">
+                <span class="phase-name" tabindex="0">{{ stage.name }}</span>
+              </Tip>
+              <span v-if="stage.spent" class="spent">
+                <span v-if="stage.range" class="range">{{ stage.range }}</span>
+                <time>{{ stage.spent }}</time>
+              </span>
             </li>
           </ol>
         </div>
       </div>
-      <div class="timestamps">
-        <span>开始 <time>{{ timestamp(job.startedAt) }}</time></span>
-        <span>最近上报 <time>{{ timestamp(job.lastReport) }}</time></span>
-      </div>
+      <dl class="metrics">
+        <div>
+          <dt><Timer :size="14" />{{ (live && !fresh) || exited ? '截至上报' : '已用时间' }}</dt>
+          <dd>{{ elapsed }}</dd>
+          <small v-if="job.startedAt">开始 <time>{{ shortTime(job.startedAt) }}</time></small>
+        </div>
+        <div>
+          <dt>
+            <Clock :size="14" />{{ live ? '预计完成时间' : '结束时间' }}
+            <Tip v-if="explanation" :text="explanation">
+              <button class="estimate-info" aria-label="预计时间依据"><Info :size="14" /></button>
+            </Tip>
+          </dt>
+          <template v-if="finishAt">
+            <dd class="time"><time>{{ shortTime(finishAt) }}</time></dd>
+            <small>剩余 {{ duration(finishAt - serverNow) }}</small>
+          </template>
+          <dd v-else-if="!live && !exited && job.endedAt" class="time"><time>{{ shortTime(job.endedAt) }}</time></dd>
+          <dd v-else>—</dd>
+        </div>
+        <div>
+          <dt><Gpu :size="14" />{{ live ? '显存占用' : '显存快照' }}</dt>
+          <dd>{{ memoryTotal }}</dd>
+          <small v-if="job.gpus.length">{{ job.gpus.length }} 张 GPU</small>
+        </div>
+      </dl>
     </section>
-    <dl class="panel metrics">
-      <div>
-        <dt><Timer :size="14" />{{ job.status === 'stale' || exited ? '上报时用时' : '已用时间' }}</dt>
-        <dd>{{ elapsed }}</dd>
-      </div>
-      <div>
-        <dt>
-          <Clock :size="14" />{{ live ? (estimate?.label || '预计完成') : '结束时间' }}
-          <Tip v-if="estimate?.explanation" :text="estimate.explanation">
-            <button class="estimate-info" aria-label="预计时间依据"><Info :size="14" /></button>
-          </Tip>
-        </dt>
-        <dd v-if="estimate" class="time">
-          <time>{{ timestamp(estimate.time) }}</time>
-          <small>剩余 {{ duration(estimate.time - serverNow) }}</small>
-        </dd>
-        <dd v-else-if="!live && !exited && job.endedAt" class="time"><time>{{ timestamp(job.endedAt) }}</time></dd>
-        <dd v-else>—</dd>
-      </div>
-      <div>
-        <dt><Gpu :size="15" />{{ live ? '显存占用' : '显存快照' }}</dt>
-        <dd>{{ memoryTotal }}</dd>
-      </div>
-    </dl>
     <section class="panel processes">
       <header>
         <h3>{{ live ? '关联进程' : '进程快照' }} <span>{{ workers.size }}</span></h3>
@@ -245,7 +297,6 @@ async function save() {
           </tbody>
         </table>
       </div>
-      <p v-if="job.source" class="source">上报来源 · {{ job.source }}</p>
     </section>
     <section class="panel note">
       <template v-if="editing">
@@ -260,7 +311,7 @@ async function save() {
         </div>
       </template>
       <button v-else class="note-button" aria-label="编辑备注" @click="edit">
-        <strong>备注</strong>
+        <strong v-if="job.note">备注</strong>
         <span>{{ job.note || '添加备注' }}</span>
         <Pencil :size="14" />
       </button>
@@ -275,8 +326,8 @@ async function save() {
 .stale { --stage-color:#c38b27; --status-ink:#925e0b; }
 .cancelled,.exited { --stage-color:#7c8796; --status-ink:#545e6b; }
 .visual { padding:16px 14px 12px; display:flex; flex-direction:column; }
-.title,.job-heading,.container-link,.location,.status,.meta,.timestamps,li,.number,dt,header,.card-link,.note-button,.note-actions,.path { display:flex; align-items:center; }
-.title,header,.path { justify-content:space-between; gap:8px; }
+.title,.job-heading,.container-link,.location,.status,.meta,.phases-head,li,.number,dt,header,.card-link,.note-button,.note-actions,.path { display:flex; align-items:center; }
+.title,header,.path,.phases-head { justify-content:space-between; gap:8px; }
 .title { padding:0 6px; flex-wrap:wrap; }
 .job-heading { gap:9px; min-width:0; }
 .job-heading h2 { font-size:16px; letter-spacing:-.025em; overflow-wrap:anywhere; }
@@ -284,42 +335,58 @@ async function save() {
 .status i { width:6px; height:6px; border-radius:100%; background:currentColor; }
 .container-link { padding:5px 9px; border-radius:6px; background:var(--soft); gap:6px; font-size:12px; color:#444a55; overflow-wrap:anywhere; text-align:left; }
 button.container-link:hover { background:#e8edf1; }
-.meta,.timestamps { padding-inline:6px; color:var(--muted); font-size:12px; }
-.meta { gap:12px; margin:3px 0 10px; }
-.location { gap:7px; min-width:0; padding-block:4px; font-size:12.5px; }
+.run-id { color:var(--muted); font-size:13px; font-weight:500; }
+.meta { padding-inline:6px; color:var(--muted); font-size:12px; flex-wrap:wrap; }
+.meta:empty { display:none; }
+.updated { flex:none; margin-left:auto; font-size:11.5px; }
+.stage-elapsed { color:#51606b; font-weight:430; }
+.stage-finish { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; margin-top:12px; gap:4px 10px; font-size:12px; color:#52616a; }
+.stage-finish time { margin-left:4px; font-weight:560; color:var(--text); font-size:14px; }
+.stage-finish span { white-space:nowrap; }
+.meta { gap:3px 12px; margin:4px 0 11px; }
+.location { gap:7px; min-width:0; flex:1; padding-block:4px; font-size:12.5px; }
 .location:hover { color:var(--accent); }
 .path { font-size:13px; overflow-wrap:anywhere; }
 .path + .path { margin-top:13px; }
 .path small { display:block; color:var(--muted); margin-bottom:3px; }
 .path code { white-space:pre-wrap; user-select:all; }
 .path button { flex-shrink:0; }
-.chart-and-phases { display:grid; grid-template-columns:minmax(0,1fr) clamp(165px,31%,240px); gap:10px; flex:1; }
+.chart-and-phases { display:grid; grid-template-columns:minmax(0,1fr) clamp(230px,41%,410px); gap:12px; }
 .chart-and-phases.single { grid-template-columns:minmax(0,1fr); }
-.phases { background:#f7f8f9; border-radius:7px; padding:14px 8px 10px 14px; display:flex; flex-direction:column; }
-.phases h3 { color:#444a53; font-weight:550; font-size:13px; }
-ol { display:flex; flex-direction:column; margin-top:6px; max-height:clamp(144px,21dvh,240px); overflow:auto; position:relative; padding-inline:5px; margin-left:-5px; }
-li { font-size:12.5px; gap:10px; color:var(--muted); position:relative; isolation:isolate; padding-block:8px; overflow-wrap:anywhere; flex-shrink:0; }
-li:not(:last-child)::before,li:not(:first-child)::after { content:''; position:absolute; left:9px; height:50%; border-left:1px solid #ccd2db; z-index:-1; }
+.phases { background:#f7f8f9; border-radius:8px; padding:12px 5px 10px 14px; min-width:0; }
+.phases-head { margin-right:9px; flex-wrap:wrap; gap:2px 6px; }
+.phases-head h3 { font-weight:550; color:#424b56; font-size:13px; }
+.phases-head > span { color:var(--muted); font-size:11.5px; }
+ol { display:flex; flex-direction:column; margin-top:6px; max-height:calc(7 * var(--row-height)); --row-height:clamp(26px,3.1vh,29px); overflow:auto; position:relative; padding:0 9px 0 4px; margin-left:-4px; }
+li { height:var(--row-height); font-size:12.5px; gap:8px; color:var(--muted); position:relative; isolation:isolate; flex-shrink:0; }
+li:not(:last-child)::before,li:not(:first-child)::after { content:''; position:absolute; left:9px; height:50%; border-left:1px solid #cdd3da; z-index:-1; }
 li::before { bottom:0; }
 li::after { top:0; }
-li.past::before,li.past::after,li[aria-current]::after { border-color:#7fc3d0; }
-.number { width:19px; height:19px; flex-shrink:0; justify-content:center; color:#707783; border:1px solid #d7dbe1; background:#fff; border-radius:50%; font-size:10.5px; font-weight:550; }
+li.past::before,li.past::after,li[aria-current]::after { border-color:#8ac2cf; }
+.number { width:19px; height:19px; flex:none; display:grid; place-items:center; color:#687482; border:1px solid #d7dbe1; background:#fff; border-radius:100%; font-size:10.5px; font-weight:550; }
+.phase-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (hover:none) {
+  li:focus-within { height:auto; min-height:var(--row-height); }
+  .phase-name:focus { white-space:normal; overflow-wrap:anywhere; padding-block:4px; }
+}
 .past { color:#434c56; }
-.past .number { color:#067e95; border-color:#a3d3dc; background:#e3f4f7; }
-li[aria-current] { color:var(--text); font-weight:570; }
+.past .number { color:#08798d; border-color:#abd8e0; background:#e4f4f6; }
+li[aria-current] { color:var(--text); font-weight:580; }
 li[aria-current] .number { background:var(--status-ink); color:white; border-color:transparent; }
-.timestamps { justify-content:space-between; flex-wrap:wrap; gap:4px 12px; margin-top:11px; }
-.timestamps time { color:#434b56; margin-left:4px; }
-.metrics { display:grid; grid-template-columns:1fr 1.35fr 1fr; }
-.metrics > div { padding:clamp(12px,1.7vh,19px) clamp(11px,2.4cqw,22px); min-width:0; }
+.range { color:var(--muted); margin-right:5px; font-size:11px; }
+.spent { flex:none; color:#505965; font-size:11.5px; font-weight:460; margin-left:auto; font-variant-numeric:tabular-nums; }
+.metrics { display:grid; grid-template-columns:1fr 1.25fr .85fr; margin-top:14px; padding:14px 0 2px; border-top:1px solid var(--line); }
+.metrics > div { min-width:0; padding-inline:clamp(10px,2.4cqw,25px); }
+.metrics > div:first-child { padding-left:6px; }
+.metrics > div:last-child { padding-right:4px; }
 .metrics > div + div { border-left:1px solid var(--line); }
-dt { color:var(--muted); gap:7px; font-size:12px; }
+dt { color:var(--muted); gap:6px; font-size:12px; }
 .estimate-info { display:grid; place-items:center; padding:4px; margin:-4px; color:var(--muted); }
 .estimate-info:hover { color:var(--accent); }
-dd { letter-spacing:-.035em; font-size:clamp(18px,3.55cqw,26px); font-weight:500; margin-top:6px; line-height:1.3; overflow-wrap:anywhere; }
-dd.time { font-size:clamp(14px,2.45cqw,19px); letter-spacing:-.02em; }
-dd small { display:block; color:var(--muted); font-size:12px; margin-top:3px; font-weight:400; letter-spacing:0; }
-.processes { padding:13px; }
+dd { letter-spacing:-.035em; font-size:clamp(18px,3.1cqw,24px); font-weight:535; margin-top:5px; line-height:1.25; overflow-wrap:anywhere; }
+dd.time { letter-spacing:-.025em; }
+.metrics small { display:block; color:var(--muted); font-size:12px; margin-top:3px; font-weight:400; }
+.processes { padding:12px 13px; }
 header { margin:1px 4px 10px; }
 h3 { display:flex; align-items:center; gap:8px; }
 h3 span { font-weight:450; color:var(--muted); font-size:12px; }
@@ -328,7 +395,7 @@ header button { font-size:12px; color:#525966; }
 table { width:100%; text-align:left; font-size:13px; white-space:nowrap; }
 th,td { padding:10px 9px; }
 th { position:sticky; top:0; font-size:12px; color:var(--muted); background:var(--soft); font-weight:450; padding-block:7px; }
-td { padding-block:clamp(9px,1.3vh,16px); }
+td { padding-block:clamp(8px,1.05vh,13px); }
 th:first-child { border-radius:8px 0 0 8px; }
 th:last-child { border-radius:0 8px 8px 0; }
 th:last-child,.memory { text-align:right; }
@@ -338,7 +405,6 @@ tbody:last-child tr:last-child td { padding-bottom:5px; }
 .card-link i { width:7px; height:7px; border-radius:2px; }
 .card-link svg { color:#7b8390; }
 .mobile-process { display:none; }
-.source { margin:10px 4px 0; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
 .note { padding:11px 13px; }
 .note-button { width:100%; gap:12px; text-align:left; padding:5px; font-size:13px; }
 .note-button strong { flex-shrink:0; font-weight:540; }
@@ -355,29 +421,47 @@ tbody:last-child tr:last-child td { padding-bottom:5px; }
   .visual { padding-top:12px; }
   .meta { margin-block:2px 8px; }
 }
+@container (width < 700px) {
+  .chart-and-phases { grid-template-columns:minmax(0,1fr) 40%; gap:9px; }
+  .phases { padding:12px 3px 10px 10px; }
+  li { gap:6px; font-size:12px; }
+  .stage-finish span { white-space:normal; }
+  dd.time { font-size:clamp(15px,2.75cqw,19px); }
+}
 @container (width < 590px) {
   th,td { padding-inline:5px; font-size:12px; }
-  .chart-and-phases { gap:8px; }
-  .phases { padding:11px; }
-  .timestamps { font-size:11px; }
+  .chart-and-phases { grid-template-columns:minmax(0,1fr); }
+  .phases { padding:11px 5px 9px 12px; }
+  .metrics { padding-top:12px; margin-top:12px; }
+  .metrics small { font-size:11px; }
+  dt > svg { display:none; }
 }
 @container (width < 490px) {
   .mobile-process { display:block; color:var(--muted); margin-top:3px; font-size:10px; }
   .title { align-items:flex-start; }
-  .chart-and-phases { grid-template-columns:minmax(0,1fr); }
-  .metrics > div { padding:12px 9px; }
+  .visual { padding:13px 10px; }
+  .title,.meta { padding-inline:3px; }
+  .metrics > div { padding-inline:8px; }
+  .metrics > div:first-child { padding-left:3px; }
+  .metrics { grid-template-columns:1fr 1.2fr .9fr; }
+  .stage-elapsed,.updated { font-size:11px; }
   dd { font-size:clamp(14px,4.25cqw,19px); }
   dd.time { font-size:13px; }
-  dd small { font-size:11px; }
+  .metrics small { font-size:10.5px; }
   dt { gap:4px; font-size:11px; }
   .processes { padding:11px 9px; }
   .card-link { gap:3px; }
   th:nth-child(2),.command { display:none; }
 }
 @container (width < 375px) {
-  .metrics > div { padding:10px 6px; }
-  dt > svg,.card-link svg { display:none; }
+  .metrics { grid-template-columns:1fr 1fr; row-gap:13px; }
+  .metrics > div { padding-inline:6px; }
+  .metrics > div:nth-child(2) { order:-1; grid-column:1 / -1; display:flex; gap:5px 9px; align-items:baseline; flex-wrap:wrap; border:0; padding-left:3px; }
+  .metrics > div:nth-child(2) dd { margin:0; font-size:15px; }
+  .metrics > div:nth-child(3) { padding-left:12px; }
+  .card-link svg { display:none; }
   th,td { padding-inline:3px; font-size:11px; }
-  .job-heading { flex-wrap:wrap; }
+  .job-heading { gap:6px; }
+  .job-heading h2 { font-size:14px; }
 }
 </style>

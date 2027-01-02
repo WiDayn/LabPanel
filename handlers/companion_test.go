@@ -34,7 +34,7 @@ func TestCompanionRouting(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
-	router, err := CompanionRouter(upstream.URL)
+	router, err := CompanionRouter(upstream.URL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestCompanionRouting(t *testing.T) {
 func TestCompanionRejectsInvalidOrigin(t *testing.T) {
 	t.Setenv("PORT", "18081")
 	for _, origin := range []string{"http://127.0.0.1:18081", "http://127.0.0.1:8080/path", "http://example.org:8080", "http://127.0.0.1"} {
-		if _, err := CompanionRouter(origin); err == nil {
+		if _, err := CompanionRouter(origin, nil); err == nil {
 			t.Errorf("accepted invalid origin %q", origin)
 		}
 	}

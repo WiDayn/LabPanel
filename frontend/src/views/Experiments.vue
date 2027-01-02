@@ -15,7 +15,7 @@ import Tip from '@/components/Tip.vue'
 import { api } from '@/lib/api'
 import { copyText } from '@/lib/copy'
 import {
-  clock, go, jobs, navigation, refreshError, reporting, reportStatus,
+  clock, experimentTime, go, jobs, liveEstimate, navigation, refreshError, reporting, reportStatus,
   statusLabel, target,
 } from '@/lib/lab'
 
@@ -103,9 +103,12 @@ function deviceText(job) {
   return indices.length > 3 ? indices.length + ' 张 GPU' : 'GPU ' + indices.join(', ')
 }
 function dueTime(job) {
-  if (job.status !== 'running' || !job.eta || job.eta <= job.serverTime*1000) return ''
+  if (!job.eta) return ''
+  const at = experimentTime(job)
+  if (!liveEstimate(job, at) || job.eta <= at) return ''
   const date = new Date(job.eta)
-  const today = new Date(job.serverTime*1000)
+  const today = new Date(at)
+  if (date.getFullYear() !== today.getFullYear()) return date.getFullYear()+'/'+(date.getMonth()+1)+'/'+date.getDate()
   const prefix = date.toDateString() === today.toDateString() ? '' : (date.getMonth()+1)+'/'+date.getDate()+' '
   return prefix + clock(job.eta)
 }
@@ -248,7 +251,7 @@ function openJob(id) {
                 <small>#{{ j.id }}</small>
                 <Tip :text="j.name"><strong class="truncate">{{ j.name }}</strong></Tip>
                 <span><time v-if="dueTime(j)" class="due">
-                  {{ j.estimateSource==='stages' ? '约' : '预计' }} {{ dueTime(j) }}
+                  预计 {{ dueTime(j) }}
                 </time>{{ label(j) }}</span>
               </span>
               <span class="job-sub">

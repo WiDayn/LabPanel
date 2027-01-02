@@ -9,8 +9,9 @@ import (
 // BoardEstimator observes distinct reporter snapshots, not browser poll times.
 // The host and a companion backed by an older host use the same projection.
 type BoardEstimator struct {
-	mu   sync.Mutex
-	live map[int64]*observedRate
+	mu      sync.Mutex
+	live    map[int64]*observedRate
+	History *StageHistory
 }
 
 type observedRate struct {
@@ -47,7 +48,8 @@ func (rate *observedRate) observe(run *Experiment) {
 	if run.Total <= run.Value {
 		rate.stageEnd = 0
 	} else if rate.work > 0 {
-		rate.stageEnd = completionTime(rate.at, float64(run.Total-run.Value)*rate.seconds/rate.work)
+		perUnit := rate.seconds / rate.work
+		rate.stageEnd = completionTime(rate.at, float64(run.Total-run.Value)*perUnit)
 	} else if rate.stageEnd == 0 && run.EstimatedStage > run.Updated {
 		// A panel opened mid-run can use the host's counter baseline immediately.
 		rate.stageEnd = run.EstimatedStage
@@ -87,13 +89,18 @@ func previousDuration(run *Experiment, runs []Experiment) int64 {
 	return (durations[mid] + durations[(len(durations)-1)/2]) / 2
 }
 
-func projectFinish(run *Experiment, runs []Experiment, lastAdvance int64) {
+func projectFinish(run *Experiment, runs []Experiment, rate *observedRate) {
 	run.EstimatedFinish, run.EstimateSource = 0, ""
 	if run.EstimatedStage <= run.ServerTime {
 		run.EstimatedStage = 0
 	}
 	if run.ETASeconds > 0 && run.ETASeconds <= lastCalendarSecond-run.Updated && run.Updated+run.ETASeconds > run.ServerTime {
 		run.EstimatedFinish, run.EstimateSource = run.Updated+run.ETASeconds, "reporter"
+		if run.Step == len(run.Stages) {
+			run.EstimatedStage = run.EstimatedFinish
+		} else if run.EstimatedStage > run.EstimatedFinish {
+			run.EstimatedStage = 0
+		}
 		return
 	}
 	if run.Step < 1 || run.Step > len(run.Stages) {
@@ -118,7 +125,14 @@ func projectFinish(run *Experiment, runs []Experiment, lastAdvance int64) {
 	if left > 0 && run.EstimatedStage > run.Updated && run.Total > run.Value && run.Value > 0 {
 		// This is only a rough projection when the future steps have unknown
 		// work. Keep the stage ETA distinct and disclose the assumption in UI.
-		stageDuration := float64(run.EstimatedStage-lastAdvance) * float64(run.Total) / float64(run.Total-run.Value)
+		// The stage deadline is rounded up to a whole second. For fast jobs
+		// close to the end, multiplying that rounding error by total work can
+		// turn a one-second step into minutes. Prefer the unrounded rate.
+		perUnit := float64(run.EstimatedStage-rate.at) / float64(run.Total-run.Value)
+		if rate.work > 0 {
+			perUnit = rate.seconds / rate.work
+		}
+		stageDuration := perUnit * float64(run.Total)
 		finish := completionTime(run.EstimatedStage, float64(left)*stageDuration)
 		if finish > run.ServerTime {
 			run.EstimatedFinish, run.EstimateSource = finish, "stages"
@@ -127,6 +141,9 @@ func projectFinish(run *Experiment, runs []Experiment, lastAdvance int64) {
 }
 
 func (board *BoardEstimator) Apply(runs []Experiment) {
+	if board.History != nil {
+		board.History.merge(runs)
+	}
 	board.mu.Lock()
 	defer board.mu.Unlock()
 	live := make(map[int64]*observedRate)
@@ -142,7 +159,7 @@ func (board *BoardEstimator) Apply(runs []Experiment) {
 		}
 		rate.observe(run)
 		live[run.ID] = rate
-		projectFinish(run, runs, rate.at)
+		projectFinish(run, runs, rate)
 	}
 	board.live = live
 }

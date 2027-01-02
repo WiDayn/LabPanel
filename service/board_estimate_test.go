@@ -101,3 +101,38 @@ func TestBoardHistoryAndLegacyEstimates(t *testing.T) {
 		t.Fatal("expired", r)
 	}
 }
+
+func TestStageAndExperimentDeadlines(t *testing.T) {
+	var board BoardEstimator
+	run := Experiment{ID: 10, Started: 1000, Stages: []string{"data", "fit", "eval"},
+		Progress: Progress{Step: 1, Total: 1000, State: "运行中"}}
+	report := func(at, value, remaining int64) Experiment {
+		run.Updated, run.ServerTime, run.Value, run.ETASeconds = at, at, value, remaining
+		run.Seq++
+		runs := []Experiment{run}
+		board.Apply(runs)
+		return runs[0]
+	}
+	report(1000, 0, 0)
+	if r := report(1001, 999, 0); r.EstimatedStage != 1002 || r.EstimatedFinish != 1005 {
+		t.Fatal("whole-second rounding amplified across future steps", r)
+	}
+	run.Step = 2
+	if r := report(1002, 0, 350); r.EstimatedStage != 0 || r.EstimatedFinish != 1352 {
+		t.Fatal("old stage rate leaked or reporter estimate lost", r)
+	}
+	if r := report(1012, 100, 300); r.EstimatedStage != 1102 || r.EstimatedFinish != 1312 {
+		t.Fatal("step and full deadlines must be distinct", r)
+	}
+	if r := report(1022, 200, 2); r.EstimatedStage != 0 || r.EstimatedFinish != 1024 {
+		t.Fatal("step shown later than the experiment", r)
+	}
+	run.Step = 3
+	report(1030, 10, 0)
+	if r := report(1040, 20, 240); r.EstimatedStage != 1280 || r.EstimatedFinish != 1280 {
+		t.Fatal("last step and reported deadline disagree", r)
+	}
+	if r := report(1050, 30, 0); r.EstimatedStage != 2020 || r.EstimatedFinish != 2020 {
+		t.Fatal("lost rate while using reporter ETA", r)
+	}
+}

@@ -21,7 +21,7 @@ import (
 
 // CompanionRouter serves the preview beside the host panel. Only the original
 // process owns the metrics store, experiment listener and FRP reconciliation.
-func CompanionRouter(origin string) (*gin.Engine, error) {
+func CompanionRouter(origin string, history *service.StageHistory) (*gin.Engine, error) {
 	upstream, err := url.Parse(origin)
 	if err != nil || upstream.Scheme != "http" || upstream.Hostname() != "127.0.0.1" ||
 		upstream.User != nil || upstream.Path != "" || upstream.RawQuery != "" || upstream.Fragment != "" {
@@ -38,7 +38,7 @@ func CompanionRouter(origin string) (*gin.Engine, error) {
 		IdleConnTimeout:       60 * time.Second,
 		MaxIdleConnsPerHost:   12,
 	}
-	var board service.BoardEstimator
+	board := service.BoardEstimator{History: history}
 	proxy := &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(req *httputil.ProxyRequest) {

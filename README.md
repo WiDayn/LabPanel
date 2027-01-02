@@ -4,7 +4,11 @@
 
 与正式版并行部署时，在独立目录检出 `preview`，使用 Node.js 22.12+、pnpm 和 Go 1.22+ 运行 `./build.sh`。向进程传入 `PORT=18081`、`LABPANEL_UPSTREAM=http://127.0.0.1:8080` 和 `APP_SERVICE=lab-panel-preview`，将工作目录指向该检出目录。使用 systemd 用户服务时另设 `APP_SYSTEMD_SCOPE=user`。让 `update.sh` 通过独立的 `.env` 读取相同配置。
 
-并行实例的管理服务监听回环地址，沿用正式版登录、数据和上报网关。所有管理操作会写入同一台主机，在线更新只针对当前预览服务。实验仍通过 `http://kanban.lab-panel.lxd` 注册和上报。并行模式下，容器通过该域名和 Preview 的 `PORT` 读取只读的 `/instructions.json`，独立模式直接使用网关的 80 端口。看板的「复制 Prompt」会自动选择同步地址。下文快速开始适用于正式版。
+并行实例的管理服务监听回环地址，沿用正式版登录、数据和上报网关。所有管理操作会写入同一台主机，在线更新只针对当前预览服务。实验仍通过 `http://kanban.lab-panel.lxd` 注册和上报。并行模式下，容器通过该域名和 Preview 的 `PORT` 读取只读的 `/instructions.json`，独立模式直接使用网关的 80 端口。看板的「复制 Prompt」会自动选择同步地址。
+
+与 1.3.x 并行部署时，可在 Preview 的 `.env` 中将 `LABPANEL_STAGE_SOURCE` 设为正式版监控数据库的绝对路径。Preview 每两秒只读采集阶段起点，将时间记录保存在自己的 `data/experiment-stages.json` 中。缺少中间切换记录的阶段显示合计耗时。独立部署时由上报服务直接记录阶段切换。
+
+下文快速开始适用于正式版。
 
 **面向实验室 GPU 服务器和自托管 Linux 主机的轻量管理面板。**
 
